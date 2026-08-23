@@ -1,0 +1,42 @@
+ollama_url: http://127.0.0.1:11434
+model: qwen2.5:7b
+allow_remote_llm: false
+save_audio_artifacts: true
+save_frame_artifacts: true
+confirm_ttl_seconds: 45
+mouse_duration: 0.12
+action_pause: 0.02
+open_wait: 0.35
+type_interval: 0.02
+whisper_model: small
+# whisper_model: base    # faster on CPU, less accurate Taglish
+# whisper_model: medium # best accuracy, slowest
+whisper_beam_size: 3
+whisper_device: auto
+# GPU STT needs nvidia-cublas-cu12 (installed via requirements.txt).
+# Log should say: Voice model 'small' ready on cuda/float16.
+# whisper_device: cpu   # use this if GPU/CUDA errors keep appearing
+# whisper_language: en   # force English only; leave unset for Taglish auto-detect
+# For max Taglish accuracy on demos, try: whisper_model: medium
+confirm_ambiguous: true
+drag_steps: 8
+qa_use_ollama: true
+qa_timeout: 40
+qa_num_predict: 220
+# model: llama3.1:8b
+# model: qwen2.5:14b  # upgrade if you want smarter Q&A (slower on 4050)
+sample_rate: 16000
+max_record_seconds: 20.0
+silence_seconds: 0.40
+wake_idle_seconds: 5.0
+wake_silence_seconds: 0.40
+mic_block_seconds: 0.12
+key_sounds: true
+always_listen: true
+# Keep false for daily use so confirm_ambiguous stays on for risky actions.
+# Set true only for demos (faster listen overlap / shorter planner timeout).
+# Follow-up hold is capped at 90s even in presentation mode.
+presentation_mode: false
+# presentation_mode keeps whisper_model + device from above (small/auto),
+# keeps confirm for risky actions, keeps key_sounds, and overlaps listen with transcribe.
+session_hold_seconds: 60

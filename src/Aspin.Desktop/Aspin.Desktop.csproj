@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationTitle>CAST</ApplicationTitle>
+    <RootNamespace>Aspin.Desktop</RootNamespace>
+    <AssemblyName>Aspin</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Product>CAST</Product>
+    <Description>Local/offline desktop computer-use agent</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\aspin\**\*.py">
+      <Link>Python\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+    <None Include="..\..\tests\**\*.py">
+      <Link>Tests\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
+    <None Include="..\..\aspin.yaml" Link="aspin.yaml" />
+    <None Include="..\..\requirements.txt" Link="requirements.txt" />
+    <None Include="..\..\README.md" Link="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aspin.Desktop.Tests" />
+  </ItemGroup>
+</Project>

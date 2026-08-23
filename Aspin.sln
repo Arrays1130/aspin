@@ -1,0 +1,28 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37516.0
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Aspin", "src\Aspin.Desktop\Aspin.Desktop.csproj", "{A7EC8046-38D1-426F-BE3E-4E04373EE76C}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Aspin.Desktop.Tests", "tests\Aspin.Desktop.Tests\Aspin.Desktop.Tests.csproj", "{B8FD9157-49E2-4370-CF4F-5F15484FF87D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A7EC8046-38D1-426F-BE3E-4E04373EE76C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A7EC8046-38D1-426F-BE3E-4E04373EE76C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A7EC8046-38D1-426F-BE3E-4E04373EE76C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A7EC8046-38D1-426F-BE3E-4E04373EE76C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B8FD9157-49E2-4370-CF4F-5F15484FF87D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B8FD9157-49E2-4370-CF4F-5F15484FF87D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B8FD9157-49E2-4370-CF4F-5F15484FF87D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B8FD9157-49E2-4370-CF4F-5F15484FF87D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  python-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: py -m pip install -r requirements.txt
+      - name: Run unit tests
+        run: py -m unittest discover -s tests -p "test_*.py"
+        env:
+          ASPIN_SKIP_OLLAMA: "1"
+
+  dotnet-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Run desktop protocol tests
+        run: dotnet test tests/Aspin.Desktop.Tests/Aspin.Desktop.Tests.csproj --configuration Release
