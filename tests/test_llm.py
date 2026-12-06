@@ -36,11 +36,32 @@ class LlmClientTests(unittest.TestCase):
     def test_available_is_cached(self) -> None:
         response = MagicMock()
         response.status_code = 200
+        response.json.return_value = {"models": [{"name": "llama3.1:8b"}]}
         with patch("aspin.llm.httpx.Client") as client_cls:
             client_cls.return_value.__enter__.return_value.get.return_value = response
-            self.assertTrue(ollama_available(Config()))
-            self.assertTrue(ollama_available(Config()))
+            self.assertTrue(ollama_available(Config(model="llama3.1:8b")))
+            self.assertTrue(ollama_available(Config(model="llama3.1:8b")))
         self.assertEqual(client_cls.return_value.__enter__.return_value.get.call_count, 1)
+
+    def test_available_requires_configured_model(self) -> None:
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"models": [{"name": "other:7b"}]}
+        with patch("aspin.llm.httpx.Client") as client_cls:
+            client_cls.return_value.__enter__.return_value.get.return_value = response
+            self.assertFalse(ollama_available(Config(model="qwen2.5:7b")))
+
+    def test_ollama_status_reports_missing_model(self) -> None:
+        from aspin.llm import ollama_status
+
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"models": [{"name": "llama3.1:8b"}]}
+        with patch("aspin.llm.httpx.Client") as client_cls:
+            client_cls.return_value.__enter__.return_value.get.return_value = response
+            ok, message = ollama_status(Config(model="missing:1b"))
+        self.assertFalse(ok)
+        self.assertIn("missing", message.lower())
 
     def test_chat_json_sends_keep_alive(self) -> None:
         response = MagicMock()

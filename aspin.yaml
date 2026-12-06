@@ -1,42 +1,51 @@
 ollama_url: http://127.0.0.1:11434
 model: qwen2.5:7b
 allow_remote_llm: false
-save_audio_artifacts: true
-save_frame_artifacts: true
-confirm_ttl_seconds: 45
-mouse_duration: 0.12
-action_pause: 0.02
-open_wait: 0.35
-type_interval: 0.02
-whisper_model: small
-# whisper_model: base    # faster on CPU, less accurate Taglish
-# whisper_model: medium # best accuracy, slowest
-whisper_beam_size: 3
-whisper_device: auto
-# GPU STT needs nvidia-cublas-cu12 (installed via requirements.txt).
-# Log should say: Voice model 'small' ready on cuda/float16.
-# whisper_device: cpu   # use this if GPU/CUDA errors keep appearing
-# whisper_language: en   # force English only; leave unset for Taglish auto-detect
-# For max Taglish accuracy on demos, try: whisper_model: medium
+qa_provider: auto
+gemini_model: gemini-3.5-flash-lite
+qa_quality: high
+qa_fast_stt: true
+planner_arbitration: auto
+planner_timeout_seconds: 5
+save_audio_artifacts: false
+save_frame_artifacts: false
+confirm_ttl_seconds: 45.0
 confirm_ambiguous: true
-drag_steps: 8
+mouse_duration: 0.1
+action_pause: 0.01
+open_wait: 0.15
+action_fast_mode: true
+type_interval: 0.04
+drag_steps: 6
+whisper_model: base
+whisper_beam_size: 2
+whisper_device: auto
 qa_use_ollama: true
-qa_timeout: 40
-qa_num_predict: 220
-# model: llama3.1:8b
-# model: qwen2.5:14b  # upgrade if you want smarter Q&A (slower on 4050)
+qa_timeout: 30
+qa_num_predict: 400
 sample_rate: 16000
 max_record_seconds: 20.0
-silence_seconds: 0.40
-wake_idle_seconds: 5.0
-wake_silence_seconds: 0.40
-mic_block_seconds: 0.12
+silence_seconds: 0.28
+wake_idle_seconds: 6.0
+wake_silence_seconds: 0.28
+mic_block_seconds: 0.08
+mic_device: 1
+mic_cooldown_seconds: 0.12
+quiet_mic_mode: true
+mic_recalibrate_seconds: 30
 key_sounds: true
 always_listen: true
-# Keep false for daily use so confirm_ambiguous stays on for risky actions.
-# Set true only for demos (faster listen overlap / shorter planner timeout).
-# Follow-up hold is capped at 90s even in presentation mode.
 presentation_mode: false
-# presentation_mode keeps whisper_model + device from above (small/auto),
-# keeps confirm for risky actions, keeps key_sounds, and overlaps listen with transcribe.
-session_hold_seconds: 60
+phone_remote: true
+phone_remote_port: 8765
+speak_replies: true
+tts_volume: 0.55
+session_hold_seconds: 90
+demo_song_aliases:
+  a bout you: about you
+  about u: about you
+  about yu: about you
+  expresso: espresso
+  die with smile: die with a smile
+  backing black: back in black
+  bacon black: back in black

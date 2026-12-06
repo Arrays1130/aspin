@@ -220,7 +220,9 @@ def score_track_name(name: str, query: str) -> int:
     lowered = (name or "").strip().lower()
     if not lowered or lowered in _SKIP_TRACK_NAMES:
         return 0
-    if lowered.startswith(("see all", "show all", "about")):
+    if lowered.startswith(("see all", "show all")):
+        return 0
+    if lowered in {"about", "about this", "about artist"}:
         return 0
     needle = (query or "").strip().lower()
     if not needle:
@@ -230,12 +232,21 @@ def score_track_name(name: str, query: str) -> int:
     tokens = [token for token in re.findall(r"[a-z0-9]+", needle) if len(token) > 1]
     if not tokens:
         return 0
+    name_tokens = [token for token in re.findall(r"[a-z0-9]+", lowered) if len(token) > 1]
     hits = sum(1 for token in tokens if token in lowered)
     if hits == 0:
         return 0
+    coverage = hits / max(len(tokens), 1)
     score = hits * 10
     if hits == len(tokens):
         score += 8
+    # Fuzzy: ≥60% query tokens present (artist + song fragments).
+    if coverage >= 0.6:
+        score = max(score, int(18 + coverage * 40))
+    if name_tokens:
+        jaccard = hits / max(len(set(tokens) | set(name_tokens)), 1)
+        if jaccard >= 0.6:
+            score = max(score, int(20 + jaccard * 50))
     return score
 
 
@@ -244,8 +255,11 @@ def find_matching_list_items(
     window_titles: list[str] | None = None,
     *,
     limit: int = 8,
-) -> list[tuple[str, tuple[int, int, int, int]]]:
-    """Return scored Spotify-style list rows that look like the search query."""
+) -> list[tuple[int, str, tuple[int, int, int, int]]]:
+    """Return scored Spotify-style list rows that look like the search query.
+
+    Each hit is ``(score, name, box)`` sorted by score descending.
+    """
     try:
         from pywinauto import Desktop
     except ImportError:
@@ -286,22 +300,38 @@ def find_matching_list_items(
                 if box[2] - box[0] < 40 or box[3] - box[1] < 12:
                     continue
                 score = score_track_name(name, query)
-                if score > 0:
+                # Raise floor so weak partial token hits (score 10) don't steal the click.
+                if score >= 18:
                     hits.append((score, name, box))
             except Exception:
                 continue
     ranked = sorted(hits, key=lambda row: row[0], reverse=True)
-    unique: list[tuple[str, tuple[int, int, int, int]]] = []
+    unique: list[tuple[int, str, tuple[int, int, int, int]]] = []
     seen: set[str] = set()
-    for _score, name, box in ranked:
+    for score, name, box in ranked:
         key = name.lower()
         if key in seen:
             continue
         seen.add(key)
-        unique.append((name, box))
+        unique.append((score, name, box))
         if len(unique) >= limit:
             break
     return unique
+
+
+def ambiguous_track_names(
+    scored: list[tuple[int, str, tuple[int, int, int, int]]],
+    *,
+    margin: int = 10,
+) -> list[str] | None:
+    """If top 2+ scores are within `margin`, return names for AskPopup clarify."""
+    if len(scored) < 2:
+        return None
+    top = scored[0][0]
+    close = [name for score, name, _box in scored if top - score <= margin]
+    if len(close) >= 2:
+        return close[:3]
+    return None
 
 
 def describe_foreground_ui(limit: int = 20) -> str:

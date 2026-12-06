@@ -6,10 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from aspin.bus import emit
+from aspin.messages import busy, stt_fail, timeout_fail
 from aspin.config import Config
+from aspin.status import AgentStatus, set_status
 
-_MAX_PENDING = 4
+_MAX_PENDING = 8
 
 
 @dataclass
@@ -33,6 +34,8 @@ def set_utterance_handler(handler: Callable[[SttJob], None]) -> None:
 
 
 def drain() -> int:
+    from aspin.voice import cleanup_utterance_wav
+
     drained = 0
     while True:
         try:
@@ -42,9 +45,14 @@ def drain() -> int:
         if job is None:
             _queue.put(None)
             break
+        cleanup_utterance_wav(job.config, job.wav_path)
         drained += 1
         _queue.task_done()
     return drained
+
+
+def pending_count() -> int:
+    return _queue.qsize()
 
 
 def enqueue_utterance(
@@ -56,7 +64,7 @@ def enqueue_utterance(
     dry_run: bool,
 ) -> bool:
     if _queue.qsize() >= _MAX_PENDING:
-        emit("error", text="Hinuhusgahan pa yung last command — sandali.")
+        busy()
         return False
     _ensure_worker()
     _queue.put(
@@ -87,7 +95,19 @@ def _worker_loop() -> None:
             if job is None:
                 return
             handler = _handler
-            if handler is not None:
+            if handler is None:
+                continue
+            set_status(AgentStatus.TRANSCRIBING, presentation_mode=job.config.presentation_mode)
+            try:
                 handler(job)
+            except Exception as exc:  # noqa: BLE001
+                stt_fail(str(exc))
+                try:
+                    from aspin.voice import cleanup_utterance_wav
+
+                    cleanup_utterance_wav(job.config, job.wav_path)
+                except Exception:
+                    pass
+                set_status(AgentStatus.LISTENING, presentation_mode=job.config.presentation_mode)
         finally:
             _queue.task_done()

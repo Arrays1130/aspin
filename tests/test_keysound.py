@@ -77,16 +77,10 @@ class KeySoundTests(unittest.TestCase):
         click.assert_not_called()
 
     def test_execute_action_types_when_focused(self) -> None:
-        import aspin.executor as executor
-
-        executor._last_focus_ok = True
-        executor._last_app = None
-        with patch("aspin.executor._type_with_sounds") as typed:
+        with patch("aspin.executor.execute_type_text", return_value="typed 5 chars") as typed:
             result = execute_action(Config(), TypeText(text="hello", press_enter=False))
         typed.assert_called_once()
         self.assertIn("typed 5 chars", result)
-        executor._last_focus_ok = False
-        executor._last_app = None
 
 
 if __name__ == "__main__":

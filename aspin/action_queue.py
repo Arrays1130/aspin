@@ -6,15 +6,16 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from aspin.bus import emit, log
+from aspin.bus import emit, emit_error, log
 from aspin.config import Config
-from aspin.executor import StoppedError
 from aspin.hotkeys import is_stopped, reset_stop
 from aspin.logger import log_event
-from aspin.loop import run_plan
-from aspin.planner import remember_success
+from aspin.loop import set_reply_lang
+from aspin.qa import detect_reply_lang
+from aspin.safety import review_plan
 from aspin.status import AgentStatus, set_status
 from aspin.transcript import Transcript
+from aspin.plan_runner import execute_safe_plan
 
 if TYPE_CHECKING:
     from aspin.types import Plan
@@ -39,7 +40,32 @@ _acting = False
 
 
 def is_busy() -> bool:
-    return _acting or _queue.qsize() > 0
+    with _lock:
+        return _acting or _queue.qsize() > 0
+
+
+def queue_depth() -> int:
+    return _queue.qsize()
+
+
+def _refresh_idle_status(config: Config | None = None) -> None:
+    if is_stopped():
+        set_status(AgentStatus.STOPPED, presentation_mode=config.presentation_mode if config else None)
+        return
+    depth_raw = _queue.qsize()
+    depth = depth_raw if isinstance(depth_raw, int) else 0
+    if depth > 0:
+        set_status(
+            AgentStatus.QUEUED,
+            presentation_mode=config.presentation_mode if config else None,
+            queue_depth=depth,
+        )
+        return
+    set_status(
+        AgentStatus.LISTENING,
+        presentation_mode=config.presentation_mode if config else None,
+        queue_depth=0,
+    )
 
 
 def _worker_loop() -> None:
@@ -59,63 +85,62 @@ def _worker_loop() -> None:
                     extra={"raw": job.transcript.raw if job.transcript else job.command, "queued": True},
                 )
                 continue
-            reset_stop()
-            _acting = True
-            set_status(AgentStatus.ACTING)
-            try:
-                results = run_plan(
-                    job.config,
-                    job.safe.actions,
-                    dry_run=False,
-                    fail_soft=True,
-                    quiet=job.video_demo,
-                    deadline=time.monotonic() + _JOB_SECONDS,
+            safe = review_plan(job.command, job.safe)
+            if safe is None:
+                message = "Refused before execute — destructive plan."
+                emit_error(
+                    message,
+                    code="refused",
+                    hint="Choose a safer command.",
                 )
-                skipped = [item for item in results if item.startswith("skip ") or item == "timeout"]
-                if skipped:
-                    emit("error", text="Hindi natapos: " + "; ".join(skipped[:3]))
-                remember_success(job.safe)
                 log_event(
                     job.config,
                     command=job.command,
                     actions=job.safe.actions,
-                    result="timeout" if "timeout" in results else "ok",
-                    planner_source=job.safe.source,
-                    extra={
-                        "results": results,
-                        "raw": job.transcript.raw if job.transcript else job.command,
-                        "queued": True,
-                    },
-                )
-            except StoppedError:
-                log("Stopped before finishing the plan.")
-                log_event(
-                    job.config,
-                    command=job.command,
-                    actions=job.safe.actions,
-                    result="stopped",
+                    result="refused",
                     planner_source=job.safe.source,
                     extra={"raw": job.transcript.raw if job.transcript else job.command, "queued": True},
                 )
-            except Exception as exc:  # noqa: BLE001
-                log(f"Error: {exc}")
-                emit("error", text=str(exc))
-                log_event(
+                continue
+            lang = detect_reply_lang(job.command)
+            set_reply_lang(lang)
+            reset_stop()
+            with _lock:
+                _acting = True
+            set_status(
+                AgentStatus.ACTING,
+                presentation_mode=job.config.presentation_mode,
+                queue_depth=queue_depth(),
+            )
+            try:
+                from aspin.phone_remote import remote_state
+
+                remote_state().set_phase("acting")
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                result = execute_safe_plan(
                     job.config,
                     command=job.command,
-                    actions=job.safe.actions,
-                    result="error",
-                    planner_source=job.safe.source,
-                    extra={
-                        "results": [str(exc)],
-                        "raw": job.transcript.raw if job.transcript else job.command,
-                        "queued": True,
-                    },
+                    safe=safe,
+                    transcript=job.transcript,
+                    video_demo=job.video_demo,
+                    queued=True,
+                    deadline=time.monotonic() + _JOB_SECONDS,
                 )
+                if result.code not in {0, 130} and result.outcome not in {"ok", "stopped"}:
+                    emit_error(
+                        "Hindi natapos ang queued command.",
+                        code="partial",
+                        hint="Sabihin CAST stop kung stuck, tapos ulitin."
+                        if lang == "tl"
+                        else "Say CAST stop if stuck, then retry.",
+                        lang=lang,
+                    )
             finally:
-                _acting = False
-                if not is_stopped():
-                    set_status(AgentStatus.LISTENING)
+                with _lock:
+                    _acting = False
+                _refresh_idle_status(job.config)
         finally:
             _queue.task_done()
 
@@ -137,8 +162,12 @@ def enqueue_plan(
     transcript: Transcript | None,
     video_demo: bool,
 ) -> bool:
-    if _queue.qsize() >= _MAX_QUEUE:
-        emit("error", text="Puno ang pila — hintayin munang matapos yung last commands.")
+    if queue_depth() >= _MAX_QUEUE:
+        emit_error(
+            "Puno ang pila — hintayin munang matapos yung last commands.",
+            code="busy",
+            hint="Say CAST stop to clear, or wait a moment.",
+        )
         return False
     _ensure_worker()
     _queue.put(
@@ -150,6 +179,17 @@ def enqueue_plan(
             video_demo=video_demo,
         )
     )
+    depth = queue_depth()
+    if not _acting:
+        set_status(AgentStatus.QUEUED, presentation_mode=config.presentation_mode, queue_depth=depth)
+    else:
+        set_status(AgentStatus.ACTING, presentation_mode=config.presentation_mode, queue_depth=depth)
+    try:
+        from aspin.phone_remote import remote_state
+
+        remote_state().set_phase("queued")
+    except Exception:  # noqa: BLE001
+        pass
     return True
 
 
@@ -166,7 +206,3 @@ def cancel_all() -> int:
         drained += 1
         _queue.task_done()
     return drained
-
-
-def queue_depth() -> int:
-    return _queue.qsize()

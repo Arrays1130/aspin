@@ -20,6 +20,18 @@ def reset_ollama_cache() -> None:
     _available_until = 0.0
 
 
+def _model_matches(wanted: str, available: str) -> bool:
+    w = (wanted or "").strip().lower()
+    a = (available or "").strip().lower()
+    if not w or not a:
+        return False
+    if w == a:
+        return True
+    if a.startswith(w + ":") or w.startswith(a + ":"):
+        return True
+    return False
+
+
 def ollama_available(config: Config, timeout: float = 1.5) -> bool:
     global _available, _available_until
     now = time.monotonic()
@@ -29,12 +41,41 @@ def ollama_available(config: Config, timeout: float = 1.5) -> bool:
     try:
         with httpx.Client(timeout=timeout) as client:
             response = client.get(f"{config.ollama_url.rstrip('/')}/api/tags")
-            ok = response.status_code == 200
-    except httpx.HTTPError:
+            if response.status_code == 200:
+                models = response.json().get("models") or []
+                ok = any(
+                    isinstance(item, dict) and _model_matches(config.model, str(item.get("name") or ""))
+                    for item in models
+                )
+    except (httpx.HTTPError, ValueError, TypeError):
         ok = False
     _available = ok
     _available_until = now + (20.0 if ok else 3.0)
     return ok
+
+
+def ollama_status(config: Config, timeout: float = 2.0) -> tuple[bool, str]:
+    """Return (ok, message) after checking daemon + configured model."""
+    reset_ollama_cache()
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.get(f"{config.ollama_url.rstrip('/')}/api/tags")
+            if response.status_code != 200:
+                return False, "Ollama not reachable"
+            models = response.json().get("models") or []
+            names = [
+                str(item.get("name") or "")
+                for item in models
+                if isinstance(item, dict) and item.get("name")
+            ]
+            if any(_model_matches(config.model, name) for name in names):
+                _mark_available(True)
+                return True, f"Ollama ready: {config.model}"
+            _mark_available(False)
+            return False, f"Model missing: {config.model} (run ollama pull)"
+    except httpx.HTTPError:
+        _mark_available(False)
+        return False, "Ollama not reachable"
 
 
 def parse_llm_json(content: str) -> dict[str, Any] | None:

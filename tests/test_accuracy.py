@@ -33,7 +33,7 @@ class ArbitrationTests(unittest.TestCase):
             patch.dict(os.environ, {"ASPIN_SKIP_OLLAMA": "0"}),
             patch("aspin.planner.heuristic_plan", return_value=draft),
             patch("aspin.planner.ollama_available", return_value=True),
-            patch("aspin.planner._arbitrate_with_ollama", return_value=fixed) as arb,
+            patch("aspin.planner.arbitrate_with_ollama", return_value=fixed) as arb,
             patch("aspin.planner.emit"),
             patch("aspin.planner.log"),
             patch("aspin.planner.agent_log"),
@@ -47,12 +47,16 @@ class ArbitrationTests(unittest.TestCase):
 class FocusVerifyTests(unittest.TestCase):
     def test_type_fails_when_focus_unverified(self) -> None:
         from aspin.executor import execute_action
+        from aspin.session import reset_session
+        import aspin.exec_focus as exec_focus
         import aspin.executor as executor
 
+        reset_session()
+        exec_focus._last_focus_ok = False
+        exec_focus._last_app = None
         executor._last_focus_ok = False
-        executor._last_app = "notepad"
+        executor._last_app = None
         with (
-            patch("aspin.executor._ensure_app_focused", return_value=False),
             patch("aspin.executor.emit"),
             patch("aspin.executor.log"),
         ):
@@ -66,7 +70,14 @@ class OpenWaitTests(unittest.TestCase):
         from aspin.apps import open_wait_for
 
         self.assertGreaterEqual(open_wait_for("spotify", 0.35), 0.85)
+        self.assertGreaterEqual(open_wait_for("spotify", 0.35, fast=True), 0.50)
         self.assertGreaterEqual(open_wait_for("notepad", 0.35), 0.35)
+
+    def test_slow_app_focus_timeout_allows_cold_start(self) -> None:
+        from aspin.exec_focus import focus_timeout
+
+        self.assertGreaterEqual(focus_timeout(Config(action_fast_mode=True), "spotify"), 0.85)
+        self.assertGreaterEqual(focus_timeout(Config(action_fast_mode=True), "notepad"), 0.35)
 
 
 if __name__ == "__main__":

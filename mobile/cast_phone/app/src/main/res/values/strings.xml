@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CAST Phone</string>
+    <string name="pair_title">Pair with CAST</string>
+    <string name="pair_subtitle">Same Wi‑Fi as your PC. Scan the PHONE QR, or paste the HTTPS URL.</string>
+    <string name="pair_hint">https://192.168.x.x:8765/t/…/</string>
+    <string name="pair_connect">Connect</string>
+    <string name="pair_paste">Paste</string>
+    <string name="pair_scan">Scan QR</string>
+    <string name="pair_tip">Paste or scan a CAST URL that includes /t/token/</string>
+    <string name="pair_ready">Looks good — tap Connect</string>
+    <string name="last_paired">Last paired: %1$s</string>
+    <string name="re_pair">Re-pair</string>
+    <string name="mic_needed">Microphone permission is required for Hold to talk.</string>
+    <string name="camera_needed">Camera permission is required to scan the CAST QR.</string>
+    <string name="invalid_url">Use the CAST phone HTTPS URL (LAN IP + /t/token/).</string>
+    <string name="ssl_blocked">SSL error — only private LAN addresses are trusted.</string>
+    <string name="clipboard_url">URL from clipboard</string>
+    <string name="scan_hint">Point at the CAST PHONE QR on your PC</string>
+    <string name="scan_cancel">Cancel</string>
+    <string name="unreachable_title">PC unreachable</string>
+    <string name="unreachable_body">Same Wi‑Fi? Is CAST running with phone remote on?</string>
+    <string name="token_expired">Pairing expired — scan the CAST QR again</string>
+    <string name="retry">Retry</string>
+    <string name="paired_ok">Paired</string>
+</resources>

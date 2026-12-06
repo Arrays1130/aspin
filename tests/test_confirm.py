@@ -7,11 +7,25 @@ from aspin.types import ClickAt, ClickUi, MoveWindow, OpenApp, Plan, PressKeys
 
 
 class ConfirmTests(unittest.TestCase):
+    def test_new_command_replaces_pending_hello_world(self) -> None:
+        from aspin.confirm import is_replacement_command
+
+        self.assertTrue(is_replacement_command("CAST open Spotify", "type hello world"))
+        self.assertFalse(is_replacement_command("type hello world", "type hello world"))
+        self.assertFalse(is_replacement_command("oo", "type hello world"))
+
     def test_yes_no_phrases(self) -> None:
         self.assertTrue(is_yes("oo"))
         self.assertTrue(is_yes("sige"))
         self.assertTrue(is_no("hindi"))
         self.assertTrue(is_no("cancel"))
+        self.assertTrue(is_no("tama na"))
+        self.assertTrue(is_no("CAST tama na"))
+        self.assertFalse(is_yes("tama na"))
+        self.assertTrue(is_yes("tama"))
+
+    def test_wake_only_not_repaired(self) -> None:
+        self.assertFalse(transcript_was_repaired("CAST type hello", "type hello"))
 
     def test_repaired_transcript_detected(self) -> None:
         self.assertTrue(transcript_was_repaired("mufre terminal", "move terminal"))

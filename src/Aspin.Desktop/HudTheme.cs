@@ -34,6 +34,8 @@ internal static class HudTheme
         status switch
         {
             "LISTENING" => Mint,
+            "TRANSCRIBING" => Gold,
+            "QUEUED" => Ember,
             "ACTING" => Ember,
             "PLANNING" => Gold,
             "WARMING" => Gold,

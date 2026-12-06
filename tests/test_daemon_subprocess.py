@@ -54,7 +54,7 @@ class DaemonSubprocessTests(unittest.TestCase):
             proc.stdin.flush()
 
             saw_bye = False
-            for _ in range(20):
+            for _ in range(80):
                 line = proc.stdout.readline()
                 if not line:
                     break
@@ -65,9 +65,26 @@ class DaemonSubprocessTests(unittest.TestCase):
                 if event.get("type") == "bye":
                     saw_bye = True
                     break
+                if event.get("type") == "response" and event.get("op") == "shutdown":
+                    continue
 
             self.assertTrue(saw_bye, "daemon did not emit bye after shutdown")
         finally:
+            try:
+                if proc.stdin is not None and not proc.stdin.closed:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                if proc.stdout is not None and not proc.stdout.closed:
+                    proc.stdout.close()
+            except OSError:
+                pass
+            try:
+                if proc.stderr is not None and not proc.stderr.closed:
+                    proc.stderr.close()
+            except OSError:
+                pass
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=5)

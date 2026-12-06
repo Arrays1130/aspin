@@ -1,25 +1,38 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import webbrowser
 from urllib.parse import quote_plus
 
 from aspin.apps import (
     app_has_window,
+    app_process_running,
+    close_app_window,
     find_app_window,
     focus_app_window,
     foreground_matches_app,
+    get_any_spec,
     get_spec,
     launch_app,
     open_wait_for,
 )
-from aspin.bus import emit, log
+from aspin.bus import emit, emit_bilingual_error, emit_error, emit_will_do, log
 from aspin.config import Config
 from aspin.dbg import agent_log
+from aspin.exec_input import (
+    execute_press_keys,
+    execute_scroll,
+    execute_type_text,
+    paste_text as _paste_text,
+    type_with_sounds as _type_with_sounds,
+)
+from aspin.exec_quit import execute_quit_app
 from aspin.hotkeys import is_stopped
 from aspin.overlay import show_ask, show_caption
-from aspin.perceive import find_matching_list_items, find_ui_rect
+from aspin.perceive import ambiguous_track_names, clear_uia_cache, find_matching_list_items, find_ui_rect
+from aspin.session import get_session
 from aspin.tts import speak
 from aspin.types import (
     Action,
@@ -34,6 +47,7 @@ from aspin.types import (
     OpenApp,
     PlaySpotify,
     PressKeys,
+    QuitApp,
     Scroll,
     SearchWeb,
     SpawnWindow,
@@ -42,10 +56,15 @@ from aspin.types import (
     Wait,
 )
 from aspin.win32util import (
+    WindowInfo,
+    WindowMatchSpec,
     close_window_hwnd,
     cursor_pos,
     find_hwnd_by_title,
     force_foreground,
+    get_foreground_hwnd,
+    get_window_title,
+    match_windows,
     monitor_work_area_at,
     prepare_window_for_move,
     press_virtual_key,
@@ -56,34 +75,21 @@ from aspin.win32util import (
     window_rect,
 )
 
-_last_focus_ok = False
-_last_app: str | None = None
+from aspin.exec_apps import execute_open_app
+from aspin.exec_focus import _last_app, _last_focus_ok, ensure_app_focused as _ensure_app_focused
+from aspin.exec_spotify import (
+    execute_play_spotify,
+    spotify_focus as _spotify_focus,
+    spotify_library_search as _spotify_library_search,
+    spotify_uri_search as _spotify_uri_search,
+)
 _quiet_errors = False
 _LAST_MOVE: tuple[int, int, int, int, int] | None = None
-_VK_VOLUME = {"volumemute": 0xAD, "volumeup": 0xAF, "volumedown": 0xAE}
+
 
 
 class StoppedError(RuntimeError):
     pass
-
-
-def _ensure_app_focused(app: str | None, config: Config) -> bool:
-    """Focus target app and confirm foreground before type/click."""
-    global _last_focus_ok, _last_app
-    if not app:
-        return bool(_last_focus_ok)
-    wait = open_wait_for(app, config.open_wait)
-    focused = focus_app_window(app, timeout=max(wait, 1.2))
-    if not focused:
-        time.sleep(0.15)
-        focused = focus_app_window(app, timeout=0.9)
-    if focused and not foreground_matches_app(app):
-        time.sleep(0.12)
-        focused = focus_app_window(app, timeout=0.8) and foreground_matches_app(app)
-    _last_focus_ok = bool(focused and foreground_matches_app(app))
-    if _last_focus_ok:
-        _last_app = app
-    return _last_focus_ok
 
 
 def _check_stop() -> None:
@@ -416,6 +422,11 @@ def _click_named(
 
     rect = _find_ui_rect_retry(name, window_titles=window_titles)
     if rect is None:
+        # Fresh UIA pass once — stale cache often misses after window focus.
+        clear_uia_cache()
+        time.sleep(0.12)
+        rect = _find_ui_rect_retry(name, attempts=2, delay=0.25, window_titles=window_titles)
+    if rect is None:
         try:
             import pygetwindow as gw
 
@@ -450,90 +461,6 @@ def _click_named(
 
 def _show_popup(action: AskPopup) -> None:
     show_ask(action.title, action.message)
-
-
-
-def _paste_text(text: str, press_enter: bool) -> None:
-    import pyautogui
-
-    try:
-        import pyperclip
-
-        previous = pyperclip.paste()
-        pyperclip.copy(text)
-        time.sleep(0.05)
-        pyautogui.hotkey("ctrl", "v")
-        time.sleep(0.05)
-        try:
-            pyperclip.copy(previous)
-        except Exception as exc:
-            log(f"clipboard restore skipped: {exc}")
-    except Exception as exc:
-        log(f"paste fallback to write: {exc}")
-        pyautogui.write(text, interval=0.03)
-    if press_enter:
-        pyautogui.press("enter")
-
-
-def _type_with_sounds(text: str, press_enter: bool, config: Config) -> None:
-    import pyautogui
-    from aspin.keysound import play_key_click
-
-    interval = min(max(float(config.type_interval), 0.035 if config.key_sounds else 0.02), 0.12)
-    previous_pause = getattr(pyautogui, "PAUSE", 0)
-    pyautogui.PAUSE = 0
-    t0 = time.perf_counter()
-    try:
-        from aspin.tts import stop_speech
-
-        stop_speech()
-    except Exception as exc:
-        log(f"stop_speech before type skipped: {exc}")
-    try:
-        agent_log(
-            "D",
-            "aspin/executor.py:_type_with_sounds",
-            "type start",
-            {
-                "chars": len(text),
-                "key_sounds": bool(config.key_sounds),
-                "interval": interval,
-                "press_enter": press_enter,
-                "focus": bool(_last_focus_ok),
-            },
-        )
-        for char in text:
-            _check_stop()
-            if config.key_sounds:
-                play_key_click("enter" if char in "\n\r " else "key")
-            if char in "\n\r":
-                pyautogui.press("enter")
-            elif char == "\t":
-                pyautogui.press("tab")
-            else:
-                pyautogui.write(char, interval=0)
-            time.sleep(interval)
-        if press_enter:
-            if config.key_sounds:
-                play_key_click("enter")
-            pyautogui.press("enter")
-        agent_log(
-            "A",
-            "aspin/executor.py:_type_with_sounds",
-            "type done",
-            {"chars": len(text), "elapsed_ms": int((time.perf_counter() - t0) * 1000), "fallback": False},
-        )
-    except Exception as exc:
-        log(f"type fallback paste: {exc}")
-        agent_log(
-            "C",
-            "aspin/executor.py:_type_with_sounds",
-            "type fallback paste",
-            {"error": str(exc), "elapsed_ms": int((time.perf_counter() - t0) * 1000)},
-        )
-        _paste_text(text, press_enter)
-    finally:
-        pyautogui.PAUSE = previous_pause
 
 
 def _tile_side_by_side() -> str:
@@ -595,35 +522,13 @@ def _search_youtube(config: Config, query: str) -> str:
 
 def _search_google(config: Config, query: str) -> str:
     global _last_focus_ok
-    import pyautogui
-
-    webbrowser.open("https://www.google.com")
-    _wait_for_titles(["Google", "Chrome", "Edge", "Firefox"], max(config.open_wait, 1.2) + 1.5)
-    focused = _focus_browser(timeout=2.8)
-    duration = _mouse_duration(config)
-    browser_titles = ["Google", "Chrome", "Edge", "Firefox"]
-    if not focused:
-        for name in ("Address and search bar", "Omnibox", "Search", "q"):
-            try:
-                _click_named(name, duration, window_titles=browser_titles)
-                focused = True
-                break
-            except Exception:
-                continue
-    if focused:
-        time.sleep(0.25)
-        _click_window_center("browser", duration)
-        time.sleep(0.12)
-        pyautogui.hotkey("ctrl", "l")
-        time.sleep(0.22)
-        pyautogui.hotkey("ctrl", "a")
-        time.sleep(0.08)
-        _last_focus_ok = True
-        _paste_text(query, press_enter=True)
-        return f"typed google {query}"
     url = "https://www.google.com/search?q=" + quote_plus(query)
     webbrowser.open(url)
-    _last_focus_ok = _focus_browser(timeout=1.5)
+    _wait_for_titles(["Google", "Chrome", "Edge", "Firefox"], max(config.open_wait, 1.0) + 1.2)
+    _last_focus_ok = _focus_browser(timeout=2.0)
+    if _last_focus_ok:
+        time.sleep(0.12)
+        _click_window_center("browser", _mouse_duration(config))
     return f"searched {query}"
 
 
@@ -644,149 +549,76 @@ def _click_xy(x: int, y: int, duration: float, *, double: bool = False) -> None:
         pyautogui.click()
 
 
-def _play_spotify(config: Config, query: str) -> str:
-    global _last_focus_ok
-    import pyautogui
-
-    emit("will_do", text=f"Playing {query} on Spotify.", sticky=True)
-    uri = "spotify:search:" + quote_plus(query)
-    try:
-        os.startfile(uri)  # type: ignore[attr-defined]
-    except OSError:
-        if get_spec("spotify") is None:
-            message = "Hindi ko mabuksan ang Spotify. Is it installed?"
-            log(message)
-            emit("error", text=message)
-            if not _quiet_errors:
-                speak(config, message)
-            return "spotify missing"
-        launch_app("spotify")
-        time.sleep(0.6)
-        try:
-            os.startfile(uri)  # type: ignore[attr-defined]
-        except OSError:
-            pass
-
-    visible = False
-    for _ in range(16):
-        _check_stop()
-        visible = focus_app_window("spotify", timeout=0.35)
-        if visible:
-            break
-        time.sleep(0.2)
-    if not visible:
-        message = "Hindi ko mabuksan ang Spotify. Is it installed?"
-        log(message)
-        emit("error", text=message)
-        if not _quiet_errors:
-            speak(config, message)
-        _last_focus_ok = False
-        return "spotify not found"
-
-    duration = _mouse_duration(config)
-    titles = ["Spotify"]
-    tracks: list[tuple[str, tuple[int, int, int, int]]] = []
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        _check_stop()
-        tracks = find_matching_list_items(query, titles)
-        if tracks:
-            break
-        time.sleep(0.25)
-
-    clicked_row = False
-    if tracks:
-        name, rect = tracks[0]
-        left, top, right, bottom = rect
-        _click_xy((left + right) // 2, (top + bottom) // 2, duration, double=True)
-        clicked_row = True
-        time.sleep(0.4)
-    else:
-        message = f"Hindi ko nahanap ang '{query}' sa Spotify."
-        log(message)
-        emit("error", text=message)
-        return f"spotify miss {query}"
-
-    pause = find_ui_rect("Pause", window_titles=titles)
-    if pause is None:
-        pyautogui.press("space")
-        time.sleep(0.2)
-        pause = find_ui_rect("Pause", window_titles=titles)
-
-    _last_focus_ok = True
-    if pause is None and not clicked_row:
-        message = f"Hindi ko nahanap ang '{query}' sa Spotify."
-        log(message)
-        emit("error", text=message)
-        return f"spotify miss {query}"
-    emit("will_do", text=f"Playing {query} on Spotify.", sticky=True)
-    return f"spotify {query}"
-
-
 def execute_action(config: Config, action: Action) -> str:
     global _last_focus_ok
     _check_stop()
     if isinstance(action, Wait):
-        time.sleep(max(action.seconds, 0))
+        remaining = max(action.seconds, 0)
+        while remaining > 0:
+            _check_stop()
+            chunk = min(remaining, 0.25)
+            time.sleep(chunk)
+            remaining -= chunk
         return f"waited {action.seconds}s"
     if isinstance(action, OpenApp):
-        if get_spec(action.app) is None:
-            log(f"Unknown app '{action.app}' — skipping.")
-            return f"skipped unknown {action.app}"
-        from aspin.perceive import app_visible
-
-        wait = open_wait_for(action.app, config.open_wait)
-        if app_visible(action.app):
-            focused = _ensure_app_focused(action.app, config)
-            return f"focused {action.app} (already open)"
-        launched = launch_app(action.app)
-        time.sleep(wait)
-        _check_stop()
-        focused = _ensure_app_focused(action.app, config)
-        if focused:
-            _click_window_center(action.app, min(_mouse_duration(config), 0.18))
-        else:
-            log(f"Hindi ma-focus ang {action.app}.")
-            emit("error", text=f"Hindi ma-focus ang {action.app}.")
-        return f"opened {launched} (focused={focused})"
+        return execute_open_app(
+            config,
+            action.app,
+            click_center=lambda app, dur: _click_window_center(app, dur),
+            mouse_duration=min(_mouse_duration(config), 0.18),
+            foreground_matches=foreground_matches_app,
+        )
     if isinstance(action, TypeText):
-        target = _last_app
-        if target:
-            if not _ensure_app_focused(target, config):
-                raise RuntimeError(
-                    f"Hindi ko ma-confirm ang {target} sa harap — hindi magta-type para hindi magkamali."
-                )
-        elif not _last_focus_ok:
-            raise RuntimeError("Walang focused window — hindi magta-type para hindi magkamali.")
-        _type_with_sounds(action.text, action.press_enter, config)
-        return f"typed {len(action.text)} chars"
+        return execute_type_text(config, action)
     if isinstance(action, PressKeys):
-        import pyautogui
-
-        if not action.keys:
-            return "pressed nothing"
-        if len(action.keys) == 1:
-            vk = _VK_VOLUME.get(action.keys[0].lower())
-            if vk is not None:
-                press_virtual_key(vk)
-                return f"pressed {action.keys[0]}"
-        pyautogui.hotkey(*action.keys) if len(action.keys) > 1 else pyautogui.press(action.keys[0])
-        return f"pressed {'+'.join(action.keys)}"
+        return execute_press_keys(config, action)
     if isinstance(action, Scroll):
-        import pyautogui
-
-        amount = action.amount if action.direction == "up" else -action.amount
-        pyautogui.scroll(amount)
-        return f"scroll {action.direction}"
+        return execute_scroll(action)
+    if isinstance(action, QuitApp):
+        return execute_quit_app(config, action)
     if isinstance(action, FocusApp):
         ok = _ensure_app_focused(action.app, config)
+        if ok:
+            get_session().remember_app(action.app, focused=True)
+        else:
+            emit_bilingual_error(
+                f"Couldn't focus {action.app}. Is the window open?",
+                f"Hindi ko ma-focus ang {action.app}. Naka-open ba?",
+                command=action.app,
+                code="focus_fail",
+                hint_en="Click the window, then retry.",
+                hint_tl="I-click ang window, tapos ulitin.",
+            )
         return f"focus {action.app} ({ok})"
     if isinstance(action, CloseWindow):
-        window = find_app_window(action.app)
-        if window is None:
-            return f"no window for {action.app}"
-        close_window_hwnd(window.hwnd)
-        return f"closed {action.app}"
+        allow_foreground = not action.app and (not action.title or action.title == "")
+        ok, message, closed_app = close_app_window(
+            action.app or None,
+            title=action.title or None,
+            allow_foreground=allow_foreground,
+        )
+        if not ok:
+            log(message)
+            label = action.app or action.title or "window"
+            emit_bilingual_error(
+                f"Couldn't close {label}. It may be in the tray or already closed.",
+                f"Hindi ma-close ang {label}. Baka naka-tray lang o naka-close na.",
+                command=label,
+                code="close_fail",
+                hint_en="Say CAST close [app name], or close manually.",
+                hint_tl="Sabihin: CAST isara ang [app], o i-close manually.",
+            )
+            return message
+        if closed_app:
+            get_session().remember_closed_app(closed_app)
+        app_key = (closed_app or action.app or "").strip().lower()
+        if app_key == "spotify" and app_process_running("spotify"):
+            emit_will_do(
+                "Window closed — Spotify may still be in the tray. Say quit Spotify to exit completely.",
+                "Window closed — naka-tray pa ang Spotify. Sabihin 'quit Spotify' para tuluyang isara.",
+                sticky=True,
+            )
+        return message
     if isinstance(action, ClickAt):
         x, y = cursor_pos() if action.at_cursor else (action.x, action.y)
         _human_move(x, y, _mouse_duration(config))
@@ -811,16 +643,41 @@ def execute_action(config: Config, action: Action) -> str:
                 )
         return click_ui(action.name, _mouse_duration(config), window_titles=titles)
     if isinstance(action, FocusWindow):
-        hwnd = find_hwnd_by_title([action.title])
-        ok = bool(hwnd and force_foreground(hwnd))
-        _last_focus_ok = ok
-        return f"focus {action.title} ({ok})"
+        matches = match_windows(WindowMatchSpec(title_fragments=(action.title,)))
+        if not matches:
+            hwnd = find_hwnd_by_title([action.title])
+            ok = bool(hwnd and force_foreground(hwnd))
+            _last_focus_ok = ok
+            return f"focus {action.title} ({ok})"
+        fg = get_foreground_hwnd()
+        if len(matches) > 1:
+            for window in matches:
+                if fg and int(window.hwnd) == int(fg):
+                    ok = force_foreground(window.hwnd)
+                    _last_focus_ok = bool(ok)
+                    return f"focus {window.title} (foreground)"
+            labels = [((w.title or action.title)[:48]) for w in matches[:3]]
+            message = f"Which window: {' or '.join(labels)}?"
+            _show_popup(AskPopup(title="CAST", message=message))
+            _last_focus_ok = False
+            return f"ambiguous focus {len(matches)}"
+        ok = force_foreground(matches[0].hwnd)
+        _last_focus_ok = bool(ok)
+        return f"focus {matches[0].title} ({ok})"
     if isinstance(action, SpawnWindow):
-        if get_spec(action.app) is None:
-            log(f"Unknown app '{action.app}' — skipping spawn.")
+        try:
+            launched = launch_app(action.app)
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            log(f"Unknown app '{action.app}' — skipping spawn: {exc}")
+            emit_bilingual_error(
+                f"Couldn't open {action.app}. Check the app name or install it.",
+                f"Hindi ko mabuksan ang {action.app}. Check ang pangalan o i-install muna.",
+                command=action.app,
+                code="open_fail",
+                hint_en="Say CAST open Notepad, or check the Start Menu name.",
+                hint_tl="Sabihin: CAST buksan ang Notepad, o check ang pangalan sa Start Menu.",
+            )
             return f"skipped unknown {action.app}"
-        launched = launch_app(action.app)
-        time.sleep(open_wait_for(action.app, config.open_wait))
         _last_focus_ok = _ensure_app_focused(action.app, config)
         return f"spawned {launched}"
     if isinstance(action, MoveWindow):
@@ -844,7 +701,12 @@ def execute_action(config: Config, action: Action) -> str:
     if isinstance(action, SearchWeb):
         return _search_web(config, action.query)
     if isinstance(action, PlaySpotify):
-        return _play_spotify(config, action.query)
+        return execute_play_spotify(
+            config,
+            action.query,
+            mouse_duration=_mouse_duration(config),
+            quiet_errors=_quiet_errors,
+        )
     if isinstance(action, TileWindows):
         return _tile_side_by_side()
     raise TypeError(f"Unsupported action: {action}")

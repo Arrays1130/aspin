@@ -117,4 +117,14 @@ public class EngineLifecycleTests
 
         Assert.True(await wait);
     }
+
+    [Fact]
+    public void OnProcessExitCancelsRewarm()
+    {
+        var tracker = new EngineRequestTracker();
+        tracker.BeginRewarm("rewarm-exit");
+        var wait = tracker.WaitRewarmAsync(CancellationToken.None);
+        tracker.OnProcessExit();
+        Assert.True(wait.IsCanceled);
+    }
 }

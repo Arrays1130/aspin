@@ -37,6 +37,16 @@ class SafetyTests(unittest.TestCase):
         plan = Plan(actions=[PressKeys(keys=["win", "r"])], source="heuristic")
         self.assertIsNone(review_plan("open run dialog", plan))
 
+    def test_refuses_broad_delete_intents(self) -> None:
+        plan = Plan(actions=[], source="heuristic")
+        self.assertIsNone(review_plan("delete this", plan))
+        self.assertIsNone(review_plan("delete all files", plan))
+        self.assertIsNone(review_plan("burahin mo yan", plan))
+
+    def test_refuses_standalone_delete_key(self) -> None:
+        plan = Plan(actions=[PressKeys(keys=["delete"])], source="heuristic")
+        self.assertIsNone(review_plan("press delete", plan))
+
     def test_allows_media_keys(self) -> None:
         plan = Plan(actions=[PressKeys(keys=["playpause"])], source="heuristic")
         self.assertIsNotNone(review_plan("play", plan))

@@ -20,8 +20,15 @@
       <Link>Tests\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </None>
     <None Include="..\..\aspin.yaml" Link="aspin.yaml" />
+    <None Include="..\..\aspin\static\phone_remote\**\*">
+      <Link>Python\static\phone_remote\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </None>
     <None Include="..\..\requirements.txt" Link="requirements.txt" />
     <None Include="..\..\README.md" Link="README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aspin.Desktop.Tests" />

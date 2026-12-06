@@ -9,7 +9,6 @@ from aspin.types import (
     OpenApp,
     Plan,
     PlaySpotify,
-    SearchWeb,
     SpawnWindow,
     TileWindows,
     TypeText,
@@ -25,17 +24,34 @@ _DEMO = re.compile(
     re.IGNORECASE,
 )
 
-RAM_MESSAGE = (
-    "RAM is Random Access Memory - short-term working memory. "
-    "Dito naka-store yung open apps para mabilis ma-access ng CPU. "
-    "Nawawala siya pag na-off ang computer."
+RAM_MESSAGE_EN = (
+    "RAM is Random Access Memory — the short-term working memory of your PC. "
+    "Open apps live there so the CPU can reach them quickly, and that contents clears "
+    "when you shut the computer down. More RAM usually means smoother multitasking."
 )
 
-PRESIDENT_MESSAGE = (
+RAM_MESSAGE_TL = (
+    "Ang RAM ay Random Access Memory — short-term working memory ng PC. "
+    "Dito naka-store ang open apps para mabilis ma-access ng CPU, at nawawala ito "
+    "kapag na-off ang computer. Mas maraming RAM, mas smooth kadalasan ang multitasking."
+)
+
+# Demo captions keep a clear spoken line (Tagalog-leaning Taglish OK for video demo).
+RAM_MESSAGE = RAM_MESSAGE_TL
+
+PRESIDENT_MESSAGE_EN = (
+    "The President of the Philippines is Ferdinand \"Bongbong\" Marcos Jr. "
+    "He has been in office since June 30, 2022. "
+    "The President is the head of state and government."
+)
+
+PRESIDENT_MESSAGE_TL = (
     "Ang Presidente ng Pilipinas ay si Ferdinand \"Bongbong\" Marcos Jr. "
     "Nanungkulan siya simula Hunyo 30, 2022. "
-    "The President of the Philippines is the head of state and government."
+    "Siya ang pinuno ng estado at ng gobyerno."
 )
+
+PRESIDENT_MESSAGE = PRESIDENT_MESSAGE_TL
 
 
 def is_demo_command(text: str) -> bool:
@@ -51,35 +67,42 @@ def is_demo_command(text: str) -> bool:
 
 
 def video_demo_plan() -> Plan:
-    beat = 1.8
+    beat = 1.35
     return Plan(
         actions=[
             Caption(text="SA KANYA NA", duration=beat),
             Caption(text="EVERYTHING HAPPENS ON DEVICE", duration=beat),
             Caption(text="SIYANG UTUSAN NA", duration=beat),
-            Wait(seconds=0.4),
+            Wait(seconds=0.25),
             OpenApp(app="terminal"),
-            Wait(seconds=1.4),
+            Wait(seconds=1.0),
             TypeText(text="echo Hello world!", press_enter=True),
-            Wait(seconds=0.8),
+            Wait(seconds=0.55),
             Caption(text="CAN ASK IT", duration=beat),
             Caption(text="Sino ang president ng Pilipinas?", duration=beat),
             AskPopup(title="CAST", message=PRESIDENT_MESSAGE),
-            Wait(seconds=0.6),
+            Wait(seconds=0.4),
             Caption(text="Ano ang RAM?", duration=beat),
             AskPopup(title="CAST", message=RAM_MESSAGE),
-            Wait(seconds=0.5),
-            SearchWeb(query="photos of dogs"),
-            Wait(seconds=1.3),
+            Wait(seconds=0.35),
+            Caption(text="Ano ang black hole?", duration=beat),
+            AskPopup(
+                title="CAST",
+                message=(
+                    "Ang black hole ay rehiyon ng spacetime kung saan sobrang lakas ng gravity "
+                    "kaya walang makakatakas — kahit liwanag — kapag nalampasan na ang event horizon."
+                ),
+            ),
+            Wait(seconds=0.45),
             PlaySpotify(query="Back in Black"),
-            Wait(seconds=1.5),
+            Wait(seconds=1.1),
             Caption(text="AND THEN NILALAPIT", duration=beat),
             MoveWindow(where="bring_closer"),
             TileWindows(layout="side_by_side"),
-            Wait(seconds=0.5),
+            Wait(seconds=0.35),
             Caption(text="NAG SPAWN", duration=beat),
             SpawnWindow(app="notepad"),
-            Wait(seconds=0.7),
+            Wait(seconds=0.5),
         ],
         reason="video-demo",
         source="heuristic",

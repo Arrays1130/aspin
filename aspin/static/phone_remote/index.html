@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e1116" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="CAST" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>CAST Phone</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="shell">
+    <div id="secureBanner" class="banner" hidden role="alert"></div>
+    <div id="reconnectBanner" class="banner reconnect" hidden role="alert">
+      <span id="reconnectText">PC unreachable — same Wi‑Fi? </span>
+      <button type="button" id="retryBtn" class="linkish">Retry</button>
+      <button type="button" id="repairHintBtn" class="linkish" hidden>Re-pair</button>
+    </div>
+    <div id="degradedBanner" class="banner" hidden role="alert">
+      <span>Voice degraded sa PC. </span>
+      <button type="button" id="rewarmBtn" class="linkish">Retry voice</button>
+    </div>
+    <div id="firstRun" class="banner first-run" hidden role="status">
+      <span>Try mo: <strong>open Notepad</strong> o hold Dictate. </span>
+      <button type="button" id="firstRunGo" class="linkish">Try</button>
+      <button type="button" id="firstRunDismiss" class="linkish">OK</button>
+    </div>
+
+    <header>
+      <div class="title-row">
+        <div>
+          <p class="kicker">CAST · LOCAL</p>
+          <h1>Control your PC</h1>
+        </div>
+        <span id="statusPill" class="pill">…</span>
+      </div>
+      <p id="status" class="status">Connecting…</p>
+      <p id="listenHint" class="listen-hint" hidden></p>
+    </header>
+
+    <section id="promptCard" class="prompt-card" hidden>
+      <p id="promptMsg" class="prompt-msg"></p>
+      <div id="promptChoices" class="prompt-choices"></div>
+    </section>
+
+    <div class="toolbar">
+      <button type="button" id="stopBtn" class="stop">STOP</button>
+      <button type="button" id="helpBtn" class="help">Help</button>
+    </div>
+    <div id="ctaRow" class="cta-row" hidden></div>
+
+    <section id="helpSheet" class="help-sheet" hidden>
+      <p class="recent-label">Ano pwedeng sabihin?</p>
+      <ul id="helpList" class="help-list"></ul>
+      <p id="helpTip" class="hint"></p>
+      <button type="button" id="helpClose" class="cancel">Close</button>
+    </section>
+
+    <section id="answerCard" class="answer-card" hidden>
+      <p class="recent-label">Sagot</p>
+      <p id="answerText" class="answer-text"></p>
+    </section>
+
+    <section id="recentSection" class="recent" aria-label="Recent commands" hidden>
+      <p class="recent-label">Recent</p>
+      <div id="recentChips" class="recent-chips"></div>
+    </section>
+
+    <section class="presets-wrap">
+      <div class="presets-head">
+        <p class="recent-label">Quick</p>
+        <button type="button" id="editPresetsBtn" class="linkish edit-presets">Edit</button>
+      </div>
+      <section id="presets" class="presets" aria-label="Quick commands"></section>
+    </section>
+
+    <form id="cmdForm" class="compose">
+      <label class="sr" for="cmd">Command</label>
+      <textarea id="cmd" rows="3" placeholder="Sabihin kay CAST ang gusto mo…" autocomplete="off"></textarea>
+      <div class="row">
+        <button type="submit" id="sendBtn" class="primary">Send</button>
+        <button type="button" id="dictateBtn" class="dictate">Hold to talk</button>
+      </div>
+      <div class="meter" aria-hidden="true">
+        <div id="meterBar" class="meter-bar"></div>
+      </div>
+      <button type="button" id="cancelBtn" class="cancel" hidden>Cancel</button>
+      <p class="hint">Hold Dictate → release para i-send. Volume Down = STOP.</p>
+    </form>
+
+    <div class="live">
+      <p id="heardLine" class="live-line heard">Narinig: —</p>
+      <p id="willLine" class="live-line will">Gagawin: —</p>
+      <p id="resultLine" class="live-line result">Result: —</p>
+    </div>
+    <p id="last" class="last" aria-live="polite"></p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

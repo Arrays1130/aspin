@@ -17,6 +17,12 @@ def is_stopped() -> bool:
 def request_stop() -> None:
     _stop.set()
     set_status(AgentStatus.STOPPED)
+    try:
+        from aspin.tts import stop_speech
+
+        stop_speech()
+    except Exception:
+        pass
     log("Panic stop — automated input halted.")
 
 

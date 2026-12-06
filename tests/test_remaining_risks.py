@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -23,7 +25,7 @@ class PlannerContextExpiryTests(unittest.TestCase):
 class EngineStopTests(unittest.TestCase):
     def test_engine_stop_cancels_listen_and_queues(self) -> None:
         from aspin.__main__ import _engine_stop
-        from aspin.action_queue import enqueue_plan, queue_depth
+        from aspin.action_queue import enqueue_plan, is_busy, queue_depth
         from aspin.hotkeys import is_stopped, reset_stop
         from aspin.stt_queue import drain as drain_stt
         from aspin.voice import listen_cancelled, reset_listen_cancel
@@ -32,16 +34,29 @@ class EngineStopTests(unittest.TestCase):
         reset_listen_cancel()
         drain_stt()
         plan = Plan(actions=[OpenApp(app="notepad")], source="heuristic")
-        enqueue_plan(
-            Config(),
-            command="open notepad",
-            safe=plan,
-            transcript=None,
-            video_demo=False,
-        )
-        self.assertGreater(queue_depth(), 0)
+        release = threading.Event()
+
+        def slow_execute(*_args, **_kwargs):
+            release.wait(timeout=2.0)
+            from aspin.turn_types import TurnResult
+
+            return TurnResult(code=0, outcome="ok", planner_source="heuristic")
+
+        with patch("aspin.action_queue.execute_safe_plan", side_effect=slow_execute):
+            enqueue_plan(
+                Config(),
+                command="open notepad",
+                safe=plan,
+                transcript=None,
+                video_demo=False,
+            )
+            deadline = time.monotonic() + 1.0
+            while not is_busy() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(is_busy())
         with patch("aspin.__main__.speak"), patch("aspin.__main__.emit"), patch("aspin.__main__.set_status"):
             _engine_stop(speak_ack=False)
+        release.set()
         self.assertTrue(listen_cancelled())
         self.assertTrue(is_stopped())
         self.assertEqual(queue_depth(), 0)

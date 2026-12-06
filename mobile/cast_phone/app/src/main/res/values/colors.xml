@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cast_bg">#0E1116</color>
+    <color name="cast_surface">#161B22</color>
+    <color name="cast_gold">#E6B84D</color>
+    <color name="cast_text">#E8ECF1</color>
+    <color name="cast_muted">#9AA3AF</color>
+    <color name="cast_danger">#E85D5D</color>
+</resources>

@@ -11,8 +11,12 @@ SW_SHOW = 5
 SW_MINIMIZE = 6
 SW_MAXIMIZE = 3
 SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
 SWP_SHOWWINDOW = 0x0040
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+ASFW_ANY = -1
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 
@@ -156,6 +160,12 @@ def force_foreground(hwnd: int) -> bool:
     target_tid = user32.GetWindowThreadProcessId(hwnd, None)
     user32.AttachThreadInput(current, fg_tid, True)
     user32.AttachThreadInput(current, target_tid, True)
+    try:
+        user32.AllowSetForegroundWindow(ASFW_ANY)
+    except Exception:
+        pass
+    user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
     user32.AttachThreadInput(current, fg_tid, False)
@@ -218,6 +228,10 @@ def _class_name_for_hwnd(hwnd: int) -> str:
     return buf.value
 
 
+def is_agent_window(title: str, process_name: str) -> bool:
+    return _is_agent_window(title, process_name)
+
+
 def _is_agent_window(title: str, process_name: str) -> bool:
     lowered = (title or "").strip().lower()
     if lowered in {"cast", "aspin"} or lowered.startswith("cast "):
@@ -225,9 +239,11 @@ def _is_agent_window(title: str, process_name: str) -> bool:
     return process_name.lower() in {"aspin.exe", "aspin.desktop.exe"}
 
 
-def _window_info_from_hwnd(hwnd: int) -> WindowInfo | None:
+def _window_info_from_hwnd(hwnd: int, *, for_close: bool = False) -> WindowInfo | None:
     user32 = _user32()
-    if not user32.IsWindowVisible(hwnd):
+    visible = bool(user32.IsWindowVisible(hwnd))
+    iconic = bool(user32.IsIconic(hwnd))
+    if not visible and not (for_close and iconic):
         return None
     length = user32.GetWindowTextLengthW(hwnd)
     title = ""
@@ -241,7 +257,7 @@ def _window_info_from_hwnd(hwnd: int) -> WindowInfo | None:
     left, top, right, bottom = rect
     width = right - left
     height = bottom - top
-    if width < 80 or height < 80:
+    if (width < 80 or height < 80) and not (for_close and iconic):
         return None
     process_name = _process_name_for_hwnd(hwnd)
     class_name = _class_name_for_hwnd(hwnd)
@@ -259,7 +275,7 @@ def _window_info_from_hwnd(hwnd: int) -> WindowInfo | None:
     )
 
 
-def enumerate_windows(*, skip_agent: bool = True) -> list[WindowInfo]:
+def enumerate_windows(*, skip_agent: bool = True, for_close: bool = False) -> list[WindowInfo]:
     if sys.platform != "win32":
         return []
     user32 = _user32()
@@ -267,7 +283,7 @@ def enumerate_windows(*, skip_agent: bool = True) -> list[WindowInfo]:
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
     def _enum(hwnd: int, _lparam: int) -> bool:
-        info = _window_info_from_hwnd(hwnd)
+        info = _window_info_from_hwnd(hwnd, for_close=for_close)
         if info is not None:
             matches.append(info)
         return True
@@ -290,12 +306,12 @@ def _norm_exe(name: str) -> str:
     return cleaned
 
 
-def match_windows(spec: WindowMatchSpec) -> list[WindowInfo]:
+def match_windows(spec: WindowMatchSpec, *, for_close: bool = False) -> list[WindowInfo]:
     title_needles = [fragment.lower() for fragment in spec.title_fragments if fragment]
     process_needles = {_norm_exe(name) for name in spec.process_names if name}
     class_needles = {name.lower() for name in spec.class_names if name}
     matched: list[WindowInfo] = []
-    for window in enumerate_windows():
+    for window in enumerate_windows(for_close=for_close):
         process_key = _norm_exe(window.process_name)
         class_key = (window.class_name or "").lower()
         title_key = (window.title or "").lower()
@@ -372,5 +388,14 @@ def close_window_hwnd(hwnd: int) -> bool:
     return bool(_user32().PostMessageW(int(hwnd), 0x0010, 0, 0))
 
 
-def find_window(spec: WindowMatchSpec) -> WindowInfo | None:
-    return best_window(match_windows(spec))
+def find_window(spec: WindowMatchSpec, *, for_close: bool = False) -> WindowInfo | None:
+    return best_window(match_windows(spec, for_close=for_close))
+
+
+def hwnd_still_open(hwnd: int) -> bool:
+    if not hwnd or sys.platform != "win32":
+        return False
+    user32 = _user32()
+    if not user32.IsWindow(int(hwnd)):
+        return False
+    return bool(user32.IsWindowVisible(int(hwnd)) or user32.IsIconic(int(hwnd)))

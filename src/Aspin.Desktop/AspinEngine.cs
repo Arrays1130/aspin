@@ -11,6 +11,7 @@ internal sealed class AspinEngine : IDisposable
     private StreamWriter? _stdin;
     private readonly object _gate = new();
     private readonly EngineRequestTracker _requests = new();
+    private readonly HudPresenter _hud = new();
     private TaskCompletionSource<bool>? _readyTcs;
     private IProgress<string>? _progress;
     private static readonly HttpClient DebugHttp = new() { Timeout = TimeSpan.FromMilliseconds(800) };
@@ -20,13 +21,46 @@ internal sealed class AspinEngine : IDisposable
     public bool VoiceReady { get; private set; }
 
     public event Action<string>? StatusChanged;
+    public event Action<bool>? PresentationModeChanged;
     public event Action<string, string>? Heard;
     public event Action<string>? Error;
     public event Action<string>? WillDo;
     public event Action<string, bool>? WillDoEx;
     public event Action<string, double>? Caption;
+    public event Action<string, bool>? CaptionDelta;
     public event Action<string, string>? OverlayAsk;
     public event Action<bool>? VoiceReadyChanged;
+    public event Action<int, string>? MicChanged;
+    public event Action<string>? StatusHintChanged;
+    public event Action<string>? HeardPinned;
+    public event Action<string, bool>? ActionWillDo;
+    public event Action<string>? ActionError;
+    public event Action<string, double>? CaptionShow;
+    public event Action<string, bool>? CaptionStream;
+    public event Action<string>? LatencyChanged;
+    public event Action<string, string, int, IReadOnlyList<string>>? PhoneRemoteReady;
+
+    public AspinEngine()
+    {
+        _hud.StatusChanged += status => StatusChanged?.Invoke(status);
+        _hud.PresentationModeChanged += demo => PresentationModeChanged?.Invoke(demo);
+        _hud.Heard += (text, raw) => Heard?.Invoke(text, raw);
+        _hud.WillDo += text => WillDo?.Invoke(text);
+        _hud.WillDoEx += (text, sticky) => WillDoEx?.Invoke(text, sticky);
+        _hud.Caption += (text, seconds) => Caption?.Invoke(text, seconds);
+        _hud.CaptionDelta += (text, done) => CaptionDelta?.Invoke(text, done);
+        _hud.OverlayAsk += (title, message) => OverlayAsk?.Invoke(title, message);
+        _hud.Error += text => Error?.Invoke(text);
+        _hud.MicChanged += (index, name) => MicChanged?.Invoke(index, name);
+        _hud.StatusHintChanged += hint => StatusHintChanged?.Invoke(hint);
+        _hud.HeardPinned += text => HeardPinned?.Invoke(text);
+        _hud.ActionWillDo += (text, sticky) => ActionWillDo?.Invoke(text, sticky);
+        _hud.ActionError += text => ActionError?.Invoke(text);
+        _hud.CaptionShow += (text, seconds) => CaptionShow?.Invoke(text, seconds);
+        _hud.CaptionStream += (text, done) => CaptionStream?.Invoke(text, done);
+        _hud.LatencyChanged += text => LatencyChanged?.Invoke(text);
+        _hud.PhoneRemoteReady += (url, lanIp, port, lanIps) => PhoneRemoteReady?.Invoke(url, lanIp, port, lanIps);
+    }
 
     public static string FindRepoRoot()
     {
@@ -90,6 +124,7 @@ internal sealed class AspinEngine : IDisposable
         _progress = progress;
         var root = FindRepoRoot();
         var python = FindPython();
+        KillPidFileEngine(root);
         progress.Report($"python={python}");
         progress.Report($"root={root}");
         progress.Report("Restart me after code changes so the Python engine reloads.");
@@ -143,12 +178,80 @@ internal sealed class AspinEngine : IDisposable
             throw new InvalidOperationException("Hindi ma-start ang Python engine.");
         }
 
+        WriteEnginePid(root, _process.Id);
         _stdin = _process.StandardInput;
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
 
         using var registration = cancellationToken.Register(() => _readyTcs?.TrySetCanceled());
         await _readyTcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string EnginePidPath(string root) =>
+        Path.Combine(root, "logs", "engine.pid");
+
+    internal static void WriteEnginePid(string root, int pid)
+    {
+        try
+        {
+            var dir = Path.Combine(root, "logs");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(EnginePidPath(root), pid.ToString());
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("WriteEnginePid failed: " + ex.Message);
+        }
+    }
+
+    internal static void ClearEnginePid(string root)
+    {
+        try
+        {
+            var path = EnginePidPath(root);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("ClearEnginePid failed: " + ex.Message);
+        }
+    }
+
+    internal static void KillPidFileEngine(string root)
+    {
+        var path = EnginePidPath(root);
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            var text = File.ReadAllText(path).Trim();
+            if (int.TryParse(text, out var pid) && pid > 0)
+            {
+                try
+                {
+                    using var proc = Process.GetProcessById(pid);
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch (ArgumentException)
+                {
+                    // Already exited.
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"KillPidFileEngine pid={pid}: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            ClearEnginePid(root);
+        }
     }
 
     public async Task<int> ListenAsync(CancellationToken cancellationToken, bool wake = false)
@@ -171,11 +274,7 @@ internal sealed class AspinEngine : IDisposable
             : "{\"op\":\"listen\",\"id\":" + JsonSerializer.Serialize(requestId) + "}";
         await _stdin.WriteLineAsync(payload).ConfigureAwait(false);
         await _stdin.FlushAsync().ConfigureAwait(false);
-        using var registration = cancellationToken.Register(() =>
-        {
-            RequestStop();
-            _requests.CancelListen();
-        });
+        using var registration = cancellationToken.Register(_requests.CancelListen);
         return await _requests.WaitListenAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -190,6 +289,69 @@ internal sealed class AspinEngine : IDisposable
         _requests.BeginRewarm(requestId);
 
         var payload = "{\"op\":\"rewarm\",\"id\":" + JsonSerializer.Serialize(requestId) + "}";
+        await _stdin.WriteLineAsync(payload).ConfigureAwait(false);
+        await _stdin.FlushAsync().ConfigureAwait(false);
+        using var registration = cancellationToken.Register(_requests.CancelRewarm);
+        return await _requests.WaitRewarmAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<string> RotatePhoneTokenAsync(CancellationToken cancellationToken)
+    {
+        if (!IsRunning || _stdin is null)
+        {
+            throw new InvalidOperationException("Engine is not running.");
+        }
+
+        var requestId = Guid.NewGuid().ToString("N");
+        _requests.BeginGeneric(requestId);
+        var payload = "{\"op\":\"rotate_phone_token\",\"id\":" + JsonSerializer.Serialize(requestId) + "}";
+        await _stdin.WriteLineAsync(payload).ConfigureAwait(false);
+        await _stdin.FlushAsync().ConfigureAwait(false);
+        using var registration = cancellationToken.Register(() => _requests.CancelGeneric(requestId));
+        var evt = await _requests.WaitGenericAsync(requestId, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(evt.ResponseStatus, "ok", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(evt.Error) ? "rotate_phone_token failed" : evt.Error);
+        }
+
+        return evt.Url;
+    }
+
+    public async Task<IReadOnlyList<MicDeviceInfo>> ListMicsAsync(CancellationToken cancellationToken)
+    {
+        if (!IsRunning || _stdin is null)
+        {
+            throw new InvalidOperationException("Engine is not running.");
+        }
+
+        var requestId = Guid.NewGuid().ToString("N");
+        _requests.BeginGeneric(requestId);
+        var payload = "{\"op\":\"list_mics\",\"id\":" + JsonSerializer.Serialize(requestId) + "}";
+        await _stdin.WriteLineAsync(payload).ConfigureAwait(false);
+        await _stdin.FlushAsync().ConfigureAwait(false);
+        using var registration = cancellationToken.Register(() => _requests.CancelGeneric(requestId));
+        var evt = await _requests.WaitGenericAsync(requestId, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(evt.ResponseStatus, "ok", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(evt.Error) ? "list_mics failed" : evt.Error);
+        }
+
+        return evt.MicDevices;
+    }
+
+    public async Task<bool> SetMicAsync(int micDevice, CancellationToken cancellationToken)
+    {
+        if (!IsRunning || _stdin is null)
+        {
+            throw new InvalidOperationException("Engine is not running.");
+        }
+
+        var requestId = Guid.NewGuid().ToString("N");
+        _requests.BeginRewarm(requestId);
+        var payload =
+            "{\"op\":\"set_mic\",\"mic_device\":" + micDevice + ",\"id\":" + JsonSerializer.Serialize(requestId) + "}";
         await _stdin.WriteLineAsync(payload).ConfigureAwait(false);
         await _stdin.FlushAsync().ConfigureAwait(false);
         using var registration = cancellationToken.Register(_requests.CancelRewarm);
@@ -255,6 +417,15 @@ internal sealed class AspinEngine : IDisposable
             _progress?.Report("Engine dispose failed: " + ex.Message);
         }
 
+        try
+        {
+            ClearEnginePid(FindRepoRoot());
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("ClearEnginePid on dispose: " + ex.Message);
+        }
+
         _process?.Dispose();
     }
 
@@ -280,6 +451,11 @@ internal sealed class AspinEngine : IDisposable
             return;
         }
 
+        if (_hud.Handle(evt, _progress))
+        {
+            return;
+        }
+
         switch (evt.Type)
         {
             case "ready":
@@ -300,41 +476,6 @@ internal sealed class AspinEngine : IDisposable
                 _progress?.Report("Voice engine not ready.");
                 _readyTcs?.TrySetResult(false);
                 _requests.HandleProtocolEvent(evt);
-                break;
-            case "status":
-                StatusChanged?.Invoke(evt.Status);
-                _progress?.Report("[CAST] " + evt.Status);
-                break;
-            case "heard":
-                var heard = evt.Text;
-                var heardRaw = string.IsNullOrWhiteSpace(evt.Raw) ? heard : evt.Raw;
-                Heard?.Invoke(heard, heardRaw);
-                _progress?.Report(
-                    heardRaw != heard
-                        ? "[CAST] Heard: " + heardRaw + " -> " + heard
-                        : "[CAST] Narining: " + heard);
-                AgentLog("C", "AspinEngine.cs:HandleLine", "heard", "{\"text\":" + JsonSerializer.Serialize(heard) + "}");
-                break;
-            case "log":
-                _progress?.Report(evt.Text);
-                break;
-            case "will_do":
-                WillDo?.Invoke(evt.Text);
-                WillDoEx?.Invoke(evt.Text, evt.Sticky);
-                _progress?.Report("[CAST] Will: " + evt.Text);
-                break;
-            case "error":
-                Error?.Invoke(string.IsNullOrWhiteSpace(evt.Text) ? "error" : evt.Text);
-                _progress?.Report("[CAST] " + evt.Text);
-                AgentLog("E", "AspinEngine.cs:HandleLine", "engine error", "{\"text\":" + JsonSerializer.Serialize(evt.Text) + "}");
-                break;
-            case "caption":
-                Caption?.Invoke(evt.Text, evt.Duration);
-                _progress?.Report("CAPTION: " + evt.Text);
-                break;
-            case "overlay":
-                OverlayAsk?.Invoke(evt.Title, evt.Message);
-                _progress?.Report(evt.Title + ": " + evt.Message);
                 break;
             case "stop_listen":
             case "done":

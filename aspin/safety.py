@@ -7,24 +7,33 @@ from aspin.types import Action, Plan, PressKeys, TypeText
 _DESTRUCTIVE_COMMAND = re.compile(
     r"\b("
     r"del|erase|rmdir|rd|rm\b|format|shutdown|restart|reboot|"
-    r"taskkill|reg\s+delete|remove-item|clear-content|"
+    r"taskkill|reg\s+delete|remove-item|clear-content|clear-item|"
     r"purchase|buy now|send message|wire transfer|"
     r"diskpart|bcdedit|cipher\s+/w|uninstall|"
-    r"invoke-webrequest.*\|.*iex|curl\s+.*\|\s*sh"
+    r"invoke-webrequest.*\|.*iex|curl\s+.*\|\s*sh|"
+    r"remove-itemproperty|clear-recyclebin|format-volume|"
+    r"stop-computer|restart-computer|disable-computerrestore"
     r")\b",
     re.IGNORECASE,
 )
 
 _DESTRUCTIVE_INTENT = re.compile(
     r"\b("
-    r"delete file|delete folder|send (an? )?email|send (a )?message|"
+    r"delete(?:\s+(?:this|that|all|the|file|folder|files|folders|everything))?|"
+    r"remove(?:\s+(?:this|that|all|the|file|folder|files))?|"
+    r"wipe(?:\s+(?:this|that|all|disk|drive))?|"
+    r"clear(?:\s+(?:all|the))?\s+(?:files?|folder|disk|drive)|"
+    r"send (an? )?email|send (a )?message|"
     r"purchase|buy this|change (system )?settings|open settings|"
-    r"format (the )?disk|shut ?down|restart (the )?computer"
+    r"format (the )?disk|shut ?down|restart (the )?computer|"
+    r"i-?delete|burahin|tanggalin"
     r")\b",
     re.IGNORECASE,
 )
 
-# Win-key (and aliases) must never be auto-pressed. Alt+F4 is checked separately.
+# Win-key (and aliases) must never be auto-pressed via PressKeys.
+# Alt+F4 / Delete / Ctrl+Alt+Del are checked separately.
+# Internal MoveWindow snap left/right may use Win+Arrow in the executor — that is allowed.
 _DESTRUCTIVE_KEY_TOKENS = frozenset(
     {
         "win",
@@ -38,6 +47,8 @@ _DESTRUCTIVE_KEY_TOKENS = frozenset(
     }
 )
 
+_DESTRUCTIVE_SINGLE_KEYS = frozenset({"delete", "del"})
+
 ALLOWED_TYPES = {
     "open_app",
     "type_text",
@@ -48,6 +59,7 @@ ALLOWED_TYPES = {
     "focus_window",
     "focus_app",
     "close_window",
+    "quit_app",
     "scroll",
     "spawn_window",
     "move_window",
@@ -83,6 +95,9 @@ def press_keys_is_destructive(keys: list[str]) -> str | None:
         return "ctrl+shift+esc"
     if "ctrl" in token_set and "alt" in token_set and "delete" in token_set:
         return "ctrl+alt+delete"
+    # Standalone Delete key is refused in v0 (too easy to wipe selection/files).
+    if len(normalized) == 1 and normalized[0] in _DESTRUCTIVE_SINGLE_KEYS:
+        return normalized[0]
     return None
 
 

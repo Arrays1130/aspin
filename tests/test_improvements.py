@@ -116,6 +116,32 @@ class SessionTests(unittest.TestCase):
         self.assertIsNotNone(message)
         self.assertIsNone(get_pending())
 
+    def test_ttl_override_is_honored(self) -> None:
+        set_pending(
+            Plan(actions=[OpenApp(app="notepad")], source="heuristic"),
+            "open notepad",
+            "go?",
+            ttl_seconds=120.0,
+        )
+        pending = get_session().pending
+        self.assertIsNotNone(pending)
+        assert pending is not None
+        pending.created_at = time.monotonic() - 10.0
+        # Stored TTL is 120s (not expired), but override of 1s should expire.
+        self.assertIsNone(get_pending(ttl_seconds=1.0))
+
+        set_pending(
+            Plan(actions=[OpenApp(app="notepad")], source="heuristic"),
+            "open notepad",
+            "go?",
+            ttl_seconds=120.0,
+        )
+        pending = get_session().pending
+        assert pending is not None
+        pending.created_at = time.monotonic() - 10.0
+        message = expire_pending_if_stale(ttl_seconds=1.0)
+        self.assertIsNotNone(message)
+
 
 class TempWavPrivacyTests(unittest.TestCase):
     def test_cleanup_removes_ephemeral_wav(self) -> None:
@@ -233,6 +259,147 @@ class ConfigIoTests(unittest.TestCase):
                 self.assertTrue(config.presentation_mode)
                 text = path.read_text(encoding="utf-8")
                 self.assertIn("whisper_model: base", text)
+
+
+class DynamicCatalogTests(unittest.TestCase):
+    def test_normalize_resolves_dynamic_entry(self) -> None:
+        from aspin.apps import DynamicAppEntry, get_dynamic_spec, normalize_app
+
+        fake = {
+            "figma": DynamicAppEntry(
+                name="Figma",
+                title_fragments=("Figma",),
+                launch_target=r"C:\fake\Figma.lnk",
+            )
+        }
+        with (
+            patch("aspin.apps.refresh_dynamic_catalog", return_value=fake),
+            patch("aspin.apps.get_dynamic_catalog", return_value=fake),
+            patch("aspin.apps._dynamic_catalog", fake),
+            patch("aspin.apps._catalog_loaded_at", time.monotonic()),
+        ):
+            self.assertEqual(normalize_app("figma"), "Figma")
+            self.assertEqual(normalize_app("Figma"), "Figma")
+            entry = get_dynamic_spec("figma")
+            self.assertIsNotNone(entry)
+            assert entry is not None
+            self.assertEqual(entry.launch_target, r"C:\fake\Figma.lnk")
+
+    def test_find_apps_includes_catalog(self) -> None:
+        from aspin.apps import DynamicAppEntry, find_apps
+
+        fake = {
+            "notion": DynamicAppEntry(
+                name="Notion",
+                title_fragments=("Notion",),
+                launch_target=r"C:\fake\Notion.lnk",
+            )
+        }
+        with (
+            patch("aspin.apps.get_dynamic_catalog", return_value=fake),
+            patch("aspin.apps.refresh_dynamic_catalog", return_value=fake),
+        ):
+            found = find_apps("please open notion now")
+        self.assertIn("Notion", found)
+
+    def test_launch_dynamic_uses_startfile(self) -> None:
+        from aspin.apps import DynamicAppEntry, launch_app
+
+        fake_entry = DynamicAppEntry(
+            name="Figma",
+            title_fragments=("Figma",),
+            launch_target=r"C:\fake\Figma.lnk",
+        )
+        with (
+            patch("aspin.apps.get_spec", return_value=None),
+            patch("aspin.apps.get_dynamic_spec", return_value=fake_entry),
+            patch("aspin.apps.os.startfile") as startfile,
+        ):
+            name = launch_app("Figma")
+        self.assertEqual(name, "Figma")
+        startfile.assert_called_once_with(r"C:\fake\Figma.lnk")
+
+    def test_unknown_app_uses_windows_start(self) -> None:
+        from aspin.apps import launch_app
+
+        with (
+            patch("aspin.apps.get_spec", return_value=None),
+            patch("aspin.apps.get_dynamic_spec", return_value=None),
+            patch("aspin.apps.get_dynamic_catalog", return_value={}),
+            patch("aspin.apps._find_start_menu_launch", return_value=None),
+            patch("aspin.apps.sys.platform", "win32"),
+            patch("aspin.apps.subprocess.Popen") as popen,
+        ):
+            name = launch_app("visual studio")
+        self.assertEqual(name.lower(), "visual studio")
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args[0][0][:4], ["cmd", "/c", "start", ""])
+        self.assertEqual(popen.call_args[0][0][4], "visual studio")
+
+    def test_unknown_app_rejects_shell_metacharacters(self) -> None:
+        from aspin.apps import launch_app
+
+        with (
+            patch("aspin.apps.get_spec", return_value=None),
+            patch("aspin.apps.get_dynamic_spec", return_value=None),
+            patch("aspin.apps._find_start_menu_launch", return_value=None),
+            patch("aspin.apps.subprocess.Popen") as popen,
+        ):
+            with self.assertRaises(ValueError):
+                launch_app("calc & notepad")
+        popen.assert_not_called()
+
+    def test_launch_apps_folder_uses_explorer(self) -> None:
+        from aspin.apps import DynamicAppEntry, launch_app
+
+        fake_entry = DynamicAppEntry(
+            name="WhatsApp",
+            title_fragments=("WhatsApp",),
+            launch_target=r"shell:AppsFolder\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+        )
+        with (
+            patch("aspin.apps.get_spec", return_value=None),
+            patch("aspin.apps.get_dynamic_spec", return_value=fake_entry),
+            patch("aspin.apps.subprocess.Popen") as popen,
+        ):
+            name = launch_app("WhatsApp")
+        self.assertEqual(name, "WhatsApp")
+        popen.assert_called_once_with(
+            ["explorer.exe", fake_entry.launch_target],
+        )
+
+    def test_pekines_resolves_to_notepad(self) -> None:
+        from aspin.apps import normalize_app
+
+        self.assertEqual(normalize_app("pekines"), "notepad")
+        self.assertEqual(normalize_app("open pekines"), "notepad")
+
+    def test_launch_spotify_prefers_uri(self) -> None:
+        from aspin.apps import launch_app
+
+        with (
+            patch("aspin.apps.os.startfile") as startfile,
+            patch("aspin.apps.subprocess.Popen") as popen,
+        ):
+            name = launch_app("spotify")
+        self.assertEqual(name, "spotify")
+        startfile.assert_called_once_with("spotify:")
+        popen.assert_not_called()
+
+    def test_first_launchable_skips_windowsapps_stub(self) -> None:
+        from aspin.apps import _first_launchable, _is_stub_launch_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            apps = Path(tmp) / "WindowsApps"
+            apps.mkdir()
+            stub = apps / "Spotify.exe"
+            stub.write_bytes(b"")
+            real = Path(tmp) / "Spotify.exe"
+            real.write_bytes(b"x" * 20000)
+            self.assertTrue(_is_stub_launch_path(str(stub)))
+            self.assertFalse(_is_stub_launch_path(str(real)))
+            chosen = _first_launchable([[str(stub)], [str(real)]])
+        self.assertEqual(chosen, [str(real)])
 
 
 if __name__ == "__main__":

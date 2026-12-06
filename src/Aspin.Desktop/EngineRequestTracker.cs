@@ -10,6 +10,44 @@ internal sealed class EngineRequestTracker
     private string? _listenRequestId;
     private TaskCompletionSource<bool>? _rewarmTcs;
     private string? _rewarmRequestId;
+    private readonly Dictionary<string, TaskCompletionSource<EngineProtocolEvent>> _generic = new();
+
+    public void BeginGeneric(string requestId)
+    {
+        lock (_gate)
+        {
+            _generic[requestId] = new TaskCompletionSource<EngineProtocolEvent>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    public Task<EngineProtocolEvent> WaitGenericAsync(string requestId, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource<EngineProtocolEvent>? tcs;
+        lock (_gate)
+        {
+            tcs = _generic.GetValueOrDefault(requestId);
+        }
+
+        if (tcs is null)
+        {
+            throw new InvalidOperationException("No pending generic request for " + requestId);
+        }
+
+        return tcs.Task.WaitAsync(cancellationToken);
+    }
+
+    public void CancelGeneric(string requestId)
+    {
+        TaskCompletionSource<EngineProtocolEvent>? tcs;
+        lock (_gate)
+        {
+            if (_generic.Remove(requestId, out tcs))
+            {
+                tcs.TrySetCanceled();
+            }
+        }
+    }
 
     public void BeginListen(string requestId)
     {
@@ -80,6 +118,16 @@ internal sealed class EngineRequestTracker
     public void OnProcessExit()
     {
         CancelListen();
+        CancelRewarm();
+        lock (_gate)
+        {
+            foreach (var tcs in _generic.Values)
+            {
+                tcs.TrySetCanceled();
+            }
+
+            _generic.Clear();
+        }
     }
 
     public bool HandleProtocolEvent(EngineProtocolEvent evt)
@@ -107,6 +155,11 @@ internal sealed class EngineRequestTracker
 
                 return false;
             case "response":
+                if (CompleteGeneric(evt))
+                {
+                    return true;
+                }
+
                 if (evt.Op == "listen"
                     && evt.ResponseStatus is "rejected" or "error"
                     && MatchesListenRequest(evt.RequestId))
@@ -185,6 +238,26 @@ internal sealed class EngineRequestTracker
         }
 
         tcs.TrySetResult(ok);
+        return true;
+    }
+
+    private bool CompleteGeneric(EngineProtocolEvent evt)
+    {
+        if (string.IsNullOrWhiteSpace(evt.RequestId))
+        {
+            return false;
+        }
+
+        TaskCompletionSource<EngineProtocolEvent>? tcs;
+        lock (_gate)
+        {
+            if (!_generic.Remove(evt.RequestId, out tcs))
+            {
+                return false;
+            }
+        }
+
+        tcs.TrySetResult(evt);
         return true;
     }
 }

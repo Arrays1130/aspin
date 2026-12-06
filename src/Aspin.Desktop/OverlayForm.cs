@@ -19,7 +19,7 @@ internal class OverlayForm : Form
         StartPosition = FormStartPosition.Manual;
         BackColor = HudTheme.Ink;
         Opacity = 0.94;
-        Width = Math.Min(Screen.PrimaryScreen!.WorkingArea.Width - 80, 860);
+        Width = Math.Min(Screen.FromPoint(Cursor.Position).WorkingArea.Width - 80, 860);
         Height = 132;
         KeyPreview = true;
         AccessibleName = "CAST caption";
@@ -101,9 +101,23 @@ internal class OverlayForm : Form
             cp.ExStyle |= 0x00000008;
             cp.ExStyle |= 0x00000080;
             cp.ExStyle |= 0x08000000;
+            // Let clicks pass through to CAST (MIC / STOP). Dismiss with Esc.
+            cp.ExStyle |= 0x00000020;
             cp.ClassStyle |= 0x00020000;
             return cp;
         }
+    }
+
+    internal static bool ShouldPersist(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        return !text.Contains("Walang audio", StringComparison.OrdinalIgnoreCase)
+            && !text.Contains("click MIC", StringComparison.OrdinalIgnoreCase)
+            && !text.Contains("Narinig ko lang ingay", StringComparison.OrdinalIgnoreCase);
     }
 
     public void ShowLine(string text, double seconds)
@@ -127,14 +141,44 @@ internal class OverlayForm : Form
         _persistent = true;
         _timer.Stop();
         LayoutText(text, persistent: true);
-        _closeButton.Visible = true;
-        PlaceClose();
+        // Overlay is click-through so CAST MIC/STOP stay usable. Esc dismisses.
+        _closeButton.Visible = false;
         if (!Visible)
         {
             Show();
         }
 
         BringToFront();
+    }
+
+    public void UpdateStreaming(string text)
+    {
+        _persistent = true;
+        _timer.Stop();
+        LayoutText(text, persistent: true);
+        _closeButton.Visible = false;
+        if (!Visible)
+        {
+            Show();
+        }
+
+        BringToFront();
+    }
+
+    public void FinalizeStreaming(string text, double seconds = 2.5)
+    {
+        _persistent = false;
+        LayoutText(text, persistent: false);
+        _closeButton.Visible = false;
+        if (!Visible)
+        {
+            Show();
+        }
+
+        BringToFront();
+        _timer.Stop();
+        _timer.Interval = (int)Math.Clamp(seconds * 1000, 1200, 4000);
+        _timer.Start();
     }
 
     public void Dismiss()
@@ -154,7 +198,7 @@ internal class OverlayForm : Form
     private void LayoutText(string text, bool persistent)
     {
         _label.Text = text;
-        var area = Screen.PrimaryScreen!.WorkingArea;
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         var maxWidth = Math.Min(area.Width - 80, persistent ? 880 : 1080);
         var fontSize = persistent && text.Length > 80 ? 18F : persistent ? 22F : 30F;
         _label.Font = new Font("Segoe UI", fontSize, FontStyle.Bold);

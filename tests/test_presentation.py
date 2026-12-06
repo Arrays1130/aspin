@@ -9,6 +9,7 @@ from aspin.action_queue import queue_depth
 from aspin.config import Config, _apply_presentation_mode
 from aspin.normalize import cleanup_transcript
 from aspin.transcript import Transcript
+from aspin.turn_types import TurnResult
 from aspin.types import OpenApp, Plan
 
 
@@ -32,9 +33,10 @@ class PresentationConfigTests(unittest.TestCase):
         self.assertLessEqual(config.mic_block_seconds, 0.12)
         self.assertGreaterEqual(config.session_hold_seconds, 45.0)
         self.assertLessEqual(config.session_hold_seconds, 90.0)
-        self.assertGreaterEqual(config.qa_timeout, 20.0)
-        self.assertLessEqual(config.qa_timeout, 25.0)
-        self.assertGreaterEqual(config.qa_num_predict, 120)
+        self.assertGreaterEqual(config.qa_timeout, 16.0)
+        self.assertLessEqual(config.qa_timeout, 32.0)
+        self.assertGreaterEqual(config.qa_num_predict, 160)
+        self.assertLessEqual(config.qa_num_predict, 420)
 
     def test_normal_mode_unchanged(self) -> None:
         base = Config(presentation_mode=False, whisper_model="small")
@@ -61,8 +63,8 @@ class PresentationPlannerTests(unittest.TestCase):
                 "aspin.planner.chat_json",
                 return_value={"actions": [{"type": "open_app", "app": "notepad"}]},
             ) as chat,
-            patch("aspin.planner.describe_desktop", return_value="Visible windows:\n- Notepad") as desktop,
-            patch("aspin.planner.describe_foreground_ui", return_value="Foreground: Notepad") as ui,
+            patch("aspin.planner_ollama.describe_desktop", return_value="Visible windows:\n- Notepad") as desktop,
+            patch("aspin.planner_ollama.describe_foreground_ui", return_value="Foreground: Notepad") as ui,
             patch("aspin.planner.log"),
             patch("aspin.planner.agent_log"),
         ):
@@ -86,23 +88,22 @@ class PresentationQueueTests(unittest.TestCase):
         started = threading.Event()
         release = threading.Event()
 
-        def slow_plan(*_args, **_kwargs) -> list[str]:
+        def slow_execute(*_args, **_kwargs) -> TurnResult:
             started.set()
             release.wait(timeout=2.0)
-            return ["ok"]
+            return TurnResult(code=0, outcome="ok", planner_source="heuristic")
 
         with (
-            patch("aspin.__main__.load_config", return_value=config),
-            patch("aspin.__main__.set_status"),
-            patch("aspin.__main__.plan_command", return_value=chosen),
-            patch("aspin.__main__.review_plan", return_value=chosen),
-            patch("aspin.__main__.plan_preview", return_value="open notepad"),
-            patch("aspin.__main__.speakable_plan", return_value="open notepad"),
-            patch("aspin.__main__.emit"),
-            patch("aspin.__main__.log"),
-            patch("aspin.action_queue.run_plan", side_effect=slow_plan),
+            patch("aspin.turn.load_config", return_value=config),
+            patch("aspin.turn.set_status"),
+            patch("aspin.turn.plan_turn", return_value=chosen),
+            patch("aspin.turn.review_plan", return_value=chosen),
+            patch("aspin.turn.plan_preview", return_value="open notepad"),
+            patch("aspin.turn.speakable_plan", return_value="open notepad"),
+            patch("aspin.turn.emit"),
+            patch("aspin.turn.log"),
+            patch("aspin.action_queue.execute_safe_plan", side_effect=slow_execute),
             patch("aspin.action_queue.log_event"),
-            patch("aspin.action_queue.remember_success"),
             patch("aspin.action_queue.set_status"),
             patch("aspin.action_queue.reset_stop"),
             patch("aspin.action_queue.is_stopped", return_value=False),
@@ -114,6 +115,37 @@ class PresentationQueueTests(unittest.TestCase):
                 time.sleep(0.05)
             self.assertTrue(started.is_set() or queue_depth() > 0)
         release.set()
+
+    def test_queued_execute_keeps_queue_status_when_busy(self) -> None:
+        from aspin.plan_runner import execute_safe_plan
+        from aspin.status import AgentStatus
+
+        config = Config(presentation_mode=True)
+        plan = Plan(actions=[OpenApp(app="notepad")], reason="test", source="heuristic")
+        statuses: list[tuple] = []
+
+        def capture_status(value, **kwargs):
+            statuses.append((value, kwargs.get("queue_depth", 0)))
+
+        with (
+            patch("aspin.plan_runner.run_plan") as run_plan,
+            patch("aspin.plan_runner.remember_success"),
+            patch("aspin.plan_runner.log_event"),
+            patch("aspin.plan_runner.set_status", side_effect=capture_status),
+            patch("aspin.action_queue.is_busy", return_value=True),
+            patch("aspin.action_queue.queue_depth", return_value=2),
+        ):
+            run_plan.return_value = type("R", (), {"ok": True, "outcome": "ok", "results": ["opened"]})()
+            execute_safe_plan(
+                config,
+                command="open notepad",
+                safe=plan,
+                transcript=None,
+                video_demo=False,
+                queued=True,
+            )
+        self.assertTrue(any(s[0] == AgentStatus.QUEUED and s[1] == 2 for s in statuses))
+        self.assertFalse(any(s[0] == AgentStatus.LISTENING for s in statuses))
 
     def test_bare_play_after_spotify(self) -> None:
         from aspin import planner
@@ -144,17 +176,20 @@ class PresentationQueueTests(unittest.TestCase):
 class PresentationListenOverlapTests(unittest.TestCase):
     def test_listen_returns_before_transcribe(self) -> None:
         from aspin.__main__ import listen_once
+        from aspin.stt_queue import drain
 
+        drain()
         config = _apply_presentation_mode(Config(presentation_mode=True, always_listen=True))
         release = threading.Event()
 
         def slow_tx(*_args, **_kwargs):
             release.wait(timeout=2.0)
-            return _tx("open notepad")
+            return _tx("CAST open notepad")
 
         with (
             patch("aspin.__main__.load_config", return_value=config),
             patch("aspin.__main__.set_status"),
+            patch("aspin.__main__.is_busy", return_value=False),
             patch("aspin.__main__.record_utterance", return_value="x.wav"),
             patch("aspin.__main__.transcribe_wav", side_effect=slow_tx),
             patch("aspin.__main__.get_pending", return_value=None),
@@ -168,6 +203,39 @@ class PresentationListenOverlapTests(unittest.TestCase):
             elapsed = time.monotonic() - started
             self.assertEqual(code, 0)
             self.assertLess(elapsed, 0.4)
+            self.assertFalse(run_once.called)
+            release.set()
+            deadline = time.monotonic() + 1.5
+            while not run_once.called and time.monotonic() < deadline:
+                time.sleep(0.05)
+        self.assertTrue(run_once.called)
+
+    def test_always_listen_returns_before_transcribe(self) -> None:
+        from aspin.__main__ import listen_once
+        from aspin.stt_queue import drain
+
+        drain()
+        config = Config(presentation_mode=False, always_listen=True)
+        release = threading.Event()
+
+        def slow_tx(*_args, **_kwargs):
+            release.wait(timeout=2.0)
+            return _tx("CAST open notepad")
+
+        with (
+            patch("aspin.__main__.load_config", return_value=config),
+            patch("aspin.__main__.set_status"),
+            patch("aspin.__main__.is_busy", return_value=False),
+            patch("aspin.__main__.record_utterance", return_value="x.wav"),
+            patch("aspin.__main__.transcribe_wav", side_effect=slow_tx),
+            patch("aspin.__main__.get_pending", return_value=None),
+            patch("aspin.__main__.speak"),
+            patch("aspin.__main__.run_once", return_value=0) as run_once,
+            patch("aspin.__main__.emit"),
+            patch("aspin.__main__.log"),
+        ):
+            code = listen_once(require_wake=True)
+            self.assertEqual(code, 0)
             self.assertFalse(run_once.called)
             release.set()
             deadline = time.monotonic() + 1.5

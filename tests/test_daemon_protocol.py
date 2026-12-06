@@ -46,12 +46,19 @@ class DaemonProtocolTests(unittest.TestCase):
         warmup = (lambda _cfg: None) if warmup_ok else (lambda _cfg: (_ for _ in ()).throw(RuntimeError("warmup fail")))
 
         with (
-            patch.dict(os.environ, {"ASPIN_SKIP_OLLAMA": "1"}, clear=False),
+            patch.dict(
+                os.environ,
+                {"ASPIN_SKIP_OLLAMA": "1", "ASPIN_SKIP_VOICE_WARMUP": "0"},
+                clear=False,
+            ),
             patch("aspin.__main__.start_listener"),
             patch("aspin.__main__.load_config", return_value=config),
             patch("aspin.__main__.warmup", side_effect=warmup),
             patch("aspin.__main__.warmup_transcribe", return_value=None),
             patch("aspin.__main__.set_utterance_handler"),
+            patch("aspin.__main__.emit_mic"),
+            patch("aspin.__main__.active_mic_label", return_value="test-mic (0)"),
+            patch("aspin.__main__.listen_once", return_value=0),
             patch.object(sys, "stdin", stdin),
             patch.object(sys, "stdout", stdout),
         ):
@@ -121,12 +128,19 @@ class DaemonProtocolTests(unittest.TestCase):
                 raise RuntimeError("first fail")
 
         with (
-            patch.dict(os.environ, {"ASPIN_SKIP_OLLAMA": "1"}, clear=False),
+            patch.dict(
+                os.environ,
+                {"ASPIN_SKIP_OLLAMA": "1", "ASPIN_SKIP_VOICE_WARMUP": "0"},
+                clear=False,
+            ),
             patch("aspin.__main__.start_listener"),
             patch("aspin.__main__.load_config", return_value=config),
             patch("aspin.__main__.warmup", side_effect=warmup),
             patch("aspin.__main__.warmup_transcribe", return_value=None),
             patch("aspin.__main__.set_utterance_handler"),
+            patch("aspin.__main__.emit_mic"),
+            patch("aspin.__main__.active_mic_label", return_value="test-mic (0)"),
+            patch("aspin.__main__.listen_once", return_value=0),
             patch.object(sys, "stdin", stdin),
             patch.object(sys, "stdout", stdout),
         ):
@@ -139,6 +153,55 @@ class DaemonProtocolTests(unittest.TestCase):
         self.assertIn("ready", types)
         rewarm = next(event for event in events if event.get("type") == "response" and event.get("op") == "rewarm")
         self.assertEqual("ok", rewarm.get("status"))
+
+    def test_command_op_runs_text(self) -> None:
+        from aspin.__main__ import serve
+        from aspin.hotkeys import reset_stop
+        from aspin.voice import reset_listen_cancel
+
+        reset_stop()
+        reset_listen_cancel()
+        stdin = io.StringIO('{"op":"command","text":"open notepad","id":"c1"}\n{"op":"shutdown"}\n')
+        stdout = io.StringIO()
+        config = Config(key_sounds=False, always_listen=False, presentation_mode=False, phone_remote=False)
+        calls: list[str] = []
+
+        def fake_run(text: str, dry_run: bool = False, **_kwargs):
+            calls.append(text)
+            return 0
+
+        with (
+            patch.dict(
+                os.environ,
+                {"ASPIN_SKIP_OLLAMA": "1", "ASPIN_SKIP_VOICE_WARMUP": "1"},
+                clear=False,
+            ),
+            patch("aspin.__main__.start_listener"),
+            patch("aspin.__main__.load_config", return_value=config),
+            patch("aspin.__main__.warmup", return_value=None),
+            patch("aspin.__main__.warmup_transcribe", return_value=None),
+            patch("aspin.__main__.set_utterance_handler"),
+            patch("aspin.__main__.emit_mic"),
+            patch("aspin.__main__.active_mic_label", return_value="test-mic (0)"),
+            patch("aspin.__main__.run_once", side_effect=fake_run),
+            patch.object(sys, "stdin", stdin),
+            patch.object(sys, "stdout", stdout),
+        ):
+            serve()
+        reset_stop()
+        reset_listen_cancel()
+        events = _parse_events(stdout.getvalue())
+        # Allow worker thread to finish
+        import time
+
+        for _ in range(50):
+            if any(e.get("op") == "command" and e.get("type") == "response" for e in events):
+                break
+            time.sleep(0.02)
+            events = _parse_events(stdout.getvalue())
+        self.assertEqual(["open notepad"], calls)
+        cmd = next(e for e in events if e.get("type") == "response" and e.get("op") == "command")
+        self.assertEqual("ok", cmd.get("status"))
 
 
 if __name__ == "__main__":
